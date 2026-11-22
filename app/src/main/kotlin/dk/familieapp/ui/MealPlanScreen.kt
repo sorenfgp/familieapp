@@ -13,6 +13,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -106,12 +107,29 @@ private fun WeekPlan(
     var missingRecipe by remember { mutableStateOf<PlannedMeal?>(null) }
     // Kommer man tilbage til madplanen uden at gemme, skal en ny opskrift ikke kobles til retten.
     LaunchedEffect(Unit) { vm.linkMeal = null }
+    DisposableEffect(Unit) { onDispose { vm.swapMeal = null } }
 
     LazyColumn(
         modifier,
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        vm.swapMeal?.let { selected ->
+            item {
+                Surface(shape = RoundedCornerShape(18.dp), color = Yellow) {
+                    Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "Byt ${selected.title}: tryk på den ret, den skal bytte plads med, eller på \"Flyt hertil\" ved en dag.",
+                            Modifier.weight(1f),
+                            fontSize = 14.sp,
+                            lineHeight = 19.sp,
+                            color = Ink,
+                        )
+                        TextButton(onClick = { vm.swapMeal = null }) { Text("Annullér", fontWeight = FontWeight.Bold, color = Ink) }
+                    }
+                }
+            }
+        }
         items(7) { index ->
             val date = start.plusDays(index.toLong())
             DayCard(
@@ -123,6 +141,13 @@ private fun WeekPlan(
                 onAdd = { editing = PlannedMeal(date = date.toString()) },
                 onOpenRecipe = { nav.navigate("recipe/$it") },
                 onMissingRecipe = { missingRecipe = it },
+                swapping = vm.swapMeal,
+                onStartSwap = { vm.swapMeal = it },
+                onSwapWith = { other ->
+                    val selected = vm.swapMeal
+                    if (selected != null) vm.swapMeals(selected, other)
+                },
+                onMoveHere = { vm.swapMeal?.let { vm.moveMeal(it, date) } },
             )
         }
         if (editable) item {
@@ -207,6 +232,10 @@ private fun DayCard(
     onAdd: () -> Unit,
     onOpenRecipe: (String) -> Unit,
     onMissingRecipe: (PlannedMeal) -> Unit,
+    swapping: PlannedMeal?,
+    onStartSwap: (PlannedMeal) -> Unit,
+    onSwapWith: (PlannedMeal) -> Unit,
+    onMoveHere: () -> Unit,
 ) {
     val background = if (isToday) Green else Color.White
     val textColor = if (isToday) Color.White else Ink
@@ -233,14 +262,25 @@ private fun DayCard(
                 }
                 meals.forEach { meal ->
                     val hasRecipe = meal.recipeId.isNotBlank()
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    val isSelected = swapping != null && swapping.id.ifBlank { swapping.date } == meal.id.ifBlank { meal.date }
+                    Row(
+                        Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (isSelected) Yellow else Color.Transparent),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         // Tryk på en ret med opskrift åbner opskriften. Uden opskrift kan forældre skrive eller importere en.
                         Column(
                             Modifier
                                 .weight(1f)
                                 .clip(RoundedCornerShape(10.dp))
                                 .clickable(enabled = hasRecipe || editable) {
-                                    if (hasRecipe) onOpenRecipe(meal.recipeId) else onMissingRecipe(meal)
+                                    when {
+                                        // Mens der byttes, vælger et tryk den anden ret.
+                                        swapping != null && editable -> if (isSelected) onStartSwap(meal) else onSwapWith(meal)
+                                        hasRecipe -> onOpenRecipe(meal.recipeId)
+                                        else -> onMissingRecipe(meal)
+                                    }
                                 }
                                 .padding(vertical = 6.dp),
                         ) {
@@ -248,14 +288,17 @@ private fun DayCard(
                                 meal.title,
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = textColor,
+                                color = if (isSelected) Ink else textColor,
                                 textDecoration = if (hasRecipe) TextDecoration.Underline else null,
                             )
                             if (meal.cook.isNotBlank()) {
                                 Text("${meal.cook} laver mad", fontSize = 13.sp, color = subColor)
                             }
                         }
-                        if (editable) {
+                        if (editable && swapping == null) {
+                            IconButton(onClick = { onStartSwap(meal) }) {
+                                Icon(Icons.Filled.SwapVert, contentDescription = "Byt ${meal.title} med en anden ret", tint = subColor)
+                            }
                             IconButton(onClick = { onEdit(meal) }) {
                                 Icon(Icons.Filled.Edit, contentDescription = "Ret ${meal.title}", tint = subColor)
                             }
@@ -268,12 +311,24 @@ private fun DayCard(
             }
         }
         if (editable) {
-            TextButton(
-                onClick = onAdd,
-                modifier = Modifier.align(Alignment.End),
-                colors = ButtonDefaults.textButtonColors(contentColor = if (isToday) Color.White else Green),
-            ) {
-                Text(if (meals.isEmpty()) "Tilføj ret" else "+ Tilføj ret", fontWeight = FontWeight.Bold)
+            val movable = swapping != null && swapping.date != date.toString()
+            if (swapping == null || movable) {
+                TextButton(
+                    onClick = if (movable) onMoveHere else onAdd,
+                    modifier = Modifier.align(Alignment.End),
+                    colors = ButtonDefaults.textButtonColors(contentColor = if (isToday) Color.White else Green),
+                ) {
+                    Text(
+                        when {
+                            movable -> "Flyt hertil"
+                            meals.isEmpty() -> "Tilføj ret"
+                            else -> "+ Tilføj ret"
+                        },
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            } else {
+                Spacer(Modifier.height(8.dp))
             }
         }
     }

@@ -236,6 +236,35 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         saveMeal(PlannedMeal(date = date.toString(), title = recipe.name, recipeId = recipe.id, cook = cook))
     }
 
+    /** Retten, der er valgt til at bytte plads med en anden. */
+    var swapMeal by mutableStateOf<PlannedMeal?>(null)
+
+    /** Bytter dag og rækkefølge mellem to retter. */
+    fun swapMeals(a: PlannedMeal, b: PlannedMeal) {
+        swapMeal = null
+        if (!isParent || a.id.ifBlank { a.date } == b.id.ifBlank { b.date }) return
+        val store = _store.value ?: return
+        // Ældre retter har datoen som id. De får et rigtigt id, så de kan flytte dag.
+        val legacy = listOf(a, b).filter { it.id.isBlank() }.map { it.date }
+        if (legacy.isNotEmpty()) store.delete(Cols.meals, legacy)
+        store.save(
+            Cols.meals,
+            listOf(
+                a.copy(id = a.id.ifBlank { newId() }, date = b.date, order = b.order),
+                b.copy(id = b.id.ifBlank { newId() }, date = a.date, order = a.order),
+            ),
+        )
+    }
+
+    /** Flytter en ret til en anden dag, efter dagens andre retter. */
+    fun moveMeal(meal: PlannedMeal, date: LocalDate) {
+        swapMeal = null
+        if (!isParent || meal.date == date.toString()) return
+        val store = _store.value ?: return
+        if (meal.id.isBlank()) store.delete(Cols.meals, listOf(meal.date))
+        store.save(Cols.meals, listOf(meal.copy(id = meal.id.ifBlank { newId() }, date = date.toString(), order = now())))
+    }
+
     fun removeMeal(meal: PlannedMeal) {
         if (!isParent) return
         _store.value?.delete(Cols.meals, listOf(meal.id.ifBlank { meal.date }))
