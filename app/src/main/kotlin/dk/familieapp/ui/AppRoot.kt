@@ -113,9 +113,11 @@ fun AppRoot(vm: AppViewModel, sharedUrl: String?, onSharedUrlHandled: () -> Unit
             composable("today") { TodayScreen(vm, nav) }
             composable("mealplan") { MealPlanScreen(vm, nav) }
             composable("shopping") { ShoppingScreen(vm) }
-            composable("calendar") { CalendarScreen(vm) }
+            composable("calendar") { CalendarScreen(vm, nav) }
             composable("chores") { ChoresScreen(vm, nav) }
             composable("family") { FamilyScreen(vm, nav) }
+            composable("aula") { AulaScreen(vm, nav) }
+            composable("aulaLogin") { AulaLoginScreen(vm, nav) }
             composable("recipe/{id}") { entry ->
                 RecipeDetailScreen(vm, entry.arguments?.getString("id").orEmpty(), nav)
             }

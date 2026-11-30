@@ -504,6 +504,20 @@ fun FamilyScreen(vm: AppViewModel, nav: NavController) {
                 )
             }
 
+            if (isParent) {
+                SectionLabel("Aula")
+                Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), color = Color.White) {
+                    Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "Beskeder, opslag og ugeplaner fra Aula, og hvad Claude mener, I skal huske. Kun på denne telefon.",
+                            Modifier.weight(1f),
+                            fontSize = 14.sp,
+                        )
+                        TextButton(onClick = { nav.navigate("aula") }) { Text("Åbn", fontWeight = FontWeight.Bold) }
+                    }
+                }
+            }
+
             SectionLabel("Deling")
             Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), color = Color.White) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

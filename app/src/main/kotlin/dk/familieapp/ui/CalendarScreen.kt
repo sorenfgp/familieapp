@@ -71,7 +71,7 @@ private fun pickDate(context: Context, initial: LocalDate, onPick: (LocalDate) -
 }
 
 @Composable
-fun CalendarScreen(vm: AppViewModel) {
+fun CalendarScreen(vm: AppViewModel, nav: androidx.navigation.NavController) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val repo = remember { DeviceCalendarRepo(context.applicationContext) }
@@ -112,13 +112,20 @@ fun CalendarScreen(vm: AppViewModel) {
     var choosing by remember { mutableStateOf(false) }
     var creating by remember { mutableStateOf(false) }
     var openEvent by remember { mutableStateOf<CalendarEvent?>(null) }
+    // Aula-kalenderen: kun forældre, kun på denne telefon, og kan slås til og fra.
+    val aula = vm.aula
+    val aulaKey = aula.snapshot.calendarKey
+    val aulaOn = isParent && aula.snapshot.calendarOn && aulaKey.isNotBlank()
+    var aulaEvents by remember { mutableStateOf(emptyList<CalendarEvent>()) }
+    var aulaChoosing by remember { mutableStateOf(false) }
+    var openAula by remember { mutableStateOf<CalendarEvent?>(null) }
 
     // Hent igen, når man kommer tilbage fra kalenderappen.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         granted = repo.hasReadPermission()
         refresh += 1
     }
-    LaunchedEffect(granted, rangeStart, rangeEnd, familyKey, refresh) {
+    LaunchedEffect(granted, rangeStart, rangeEnd, familyKey, refresh, aulaOn, aulaKey) {
         if (granted) {
             allCalendars = repo.calendars()
             val found = repo.findCalendar(familyKey, allCalendars)
@@ -128,6 +135,13 @@ fun CalendarScreen(vm: AppViewModel) {
             if (found != null) vm.syncCalendar()
         } else {
             familyCalendar = null
+        }
+        aulaEvents = if (granted && aulaOn) {
+            repo.findCalendar(aulaKey, allCalendars)
+                ?.takeIf { it.key != familyKey }
+                ?.let { repo.events(rangeStart, rangeEnd, it.id) }.orEmpty()
+        } else {
+            emptyList()
         }
         loaded = true
     }
@@ -192,6 +206,8 @@ fun CalendarScreen(vm: AppViewModel) {
 
     val monthName = Dates.months[selected.monthValue - 1].replaceFirstChar { it.uppercase() }
     val dayEvents = events.filter { it.isOn(selected) }
+    val shownAula = if (aulaOn) aulaEvents else emptyList()
+    val dayAula = shownAula.filter { it.isOn(selected) }
     val dayMeals = meals.onDate(selectedIso)
 
     Box(Modifier.fillMaxSize()) {
@@ -222,7 +238,7 @@ fun CalendarScreen(vm: AppViewModel) {
             )
 
             if (!monthView) {
-                WeekStrip(weekStart, selected, today, events) { selectedIso = it.toString() }
+                WeekStrip(weekStart, selected, today, events + shownAula) { selectedIso = it.toString() }
             }
 
             LazyColumn(
@@ -232,7 +248,7 @@ fun CalendarScreen(vm: AppViewModel) {
             ) {
                 if (monthView) {
                     item(key = "month") {
-                        MonthGrid(monthStart, gridStart, gridEnd, selected, today, events) {
+                        MonthGrid(monthStart, gridStart, gridEnd, selected, today, events + shownAula) {
                             selectedIso = it.toString()
                         }
                     }
@@ -303,6 +319,26 @@ fun CalendarScreen(vm: AppViewModel) {
                     }
                 }
 
+                if (isParent) {
+                    item(key = "aula") {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = aulaOn,
+                                onClick = {
+                                    when {
+                                        !granted -> permissionLauncher.launch(calendarPermissions)
+                                        aulaKey.isBlank() -> aulaChoosing = true
+                                        else -> aula.setCalendarOn(!aula.snapshot.calendarOn)
+                                    }
+                                },
+                                label = { Text(if (aulaKey.isBlank()) "Tilføj Aula-kalender" else "Aula-kalender") },
+                            )
+                            TextButton(onClick = { nav.navigate("aula") }) {
+                                Text("Aula-beskeder", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
                 item(key = "day") {
                     SectionLabel((if (selected == today) "I dag · " else "") + Dates.long(selected))
                 }
@@ -318,6 +354,15 @@ fun CalendarScreen(vm: AppViewModel) {
                         onClick = { openEvent = event },
                         who = EventWho.parse(event.description),
                         profiles = profiles.orEmpty(),
+                    )
+                }
+                items(dayAula, key = { "aula-${it.eventId}-${it.begin}" }) { event ->
+                    AgendaRow(
+                        color = Color(event.color or 0xFF000000.toInt()),
+                        title = "Aula: ${event.title}",
+                        detail = listOf(CalendarMath.timeLabel(event, selected, zone), event.location)
+                            .filter { it.isNotBlank() }.joinToString(" · "),
+                        onClick = { openAula = event },
                     )
                 }
                 items(CalendarMirror.pendingOn(requests, selected), key = { "pending-" + it.id }) { r ->
@@ -338,7 +383,7 @@ fun CalendarScreen(vm: AppViewModel) {
                         onClick = null,
                     )
                 }
-                if ((local != null || readsCopy) && dayEvents.isEmpty() && dayMeals.isEmpty()) {
+                if ((local != null || readsCopy) && dayEvents.isEmpty() && dayMeals.isEmpty() && dayAula.isEmpty()) {
                     item(key = "empty") {
                         Text("Ingen aftaler denne dag.", Modifier.padding(vertical = 8.dp), color = Muted)
                     }
@@ -410,6 +455,52 @@ fun CalendarScreen(vm: AppViewModel) {
                 }
             },
             onDismiss = { creating = false },
+        )
+    }
+
+    if (aulaChoosing) {
+        CalendarChooser(
+            calendars = allCalendars,
+            currentKey = aulaKey,
+            title = "Aula-kalender",
+            intro = "Vælg den kalender, du har abonneret på fra Aula i Google Kalender. Den vises kun på denne telefon. " +
+                "Se hvordan under Aula-beskeder.",
+            onPick = { calendar ->
+                aula.setCalendar(calendar.key, calendar.name)
+                aulaChoosing = false
+            },
+            onDismiss = { aulaChoosing = false },
+        )
+    }
+
+    openAula?.let { event ->
+        AlertDialog(
+            onDismissRequest = { openAula = null },
+            title = { Text(event.title) },
+            text = {
+                Column(
+                    Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        listOf(Dates.long(event.firstDay), CalendarMath.timeLabel(event, event.firstDay, zone), event.location)
+                            .filter { it.isNotBlank() }.joinToString(" · "),
+                        fontSize = 14.sp,
+                        color = Muted,
+                    )
+                    if (event.description.isNotBlank()) {
+                        Text(dk.familieapp.data.Aula.plainText(event.description.replace("\n", "<br>")), fontSize = 14.sp, lineHeight = 19.sp)
+                    }
+                    Text("Fra Aula. Kan kun ændres i Aula.", fontSize = 12.sp, color = Muted)
+                }
+            },
+            confirmButton = { TextButton(onClick = { openAula = null }) { Text("Luk") } },
+            dismissButton = {
+                TextButton(onClick = {
+                    openAula = null
+                    show(event)
+                }) { Text("Åbn i kalenderappen") }
+            },
         )
     }
 
@@ -681,22 +772,24 @@ private fun AgendaRow(
 }
 
 @Composable
-private fun CalendarChooser(
+internal fun CalendarChooser(
     calendars: List<DeviceCalendar>,
     currentKey: String,
     onPick: (DeviceCalendar) -> Unit,
     onDismiss: () -> Unit,
+    title: String = "Familiekalender",
+    intro: String = "Kalenderen bruges af hele familien. Forældrene skal have adgang til den i Google Kalender.",
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Familiekalender") },
+        title = { Text(title) },
         text = {
             if (calendars.isEmpty()) {
                 Text("Telefonen har ingen synkroniserede kalendere. Tjek, at Google Kalender er sat op på telefonen.")
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Kalenderen bruges af hele familien. Forældrene skal have adgang til den i Google Kalender.",
+                        intro,
                         fontSize = 14.sp,
                         color = Muted,
                     )

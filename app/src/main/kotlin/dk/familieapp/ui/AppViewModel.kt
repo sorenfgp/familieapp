@@ -129,6 +129,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Opskrift på vej ind i redigeringsskærmen (ny eller importeret). */
     var draft by mutableStateOf<Recipe?>(null)
 
+    /** Aula-overblikket. Gemmes kun på denne telefon. */
+    val aula by lazy { AulaController(getApplication<Application>(), viewModelScope) }
+
     /** Retten på madplanen, som en ny opskrift skal kobles til, når den gemmes. */
     var linkMeal: PlannedMeal? = null
 

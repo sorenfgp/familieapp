@@ -1,0 +1,149 @@
+package dk.familieapp
+
+import dk.familieapp.data.Aula
+import dk.familieapp.data.AulaItem
+import dk.familieapp.data.ClaudeReminders
+import kotlinx.serialization.json.jsonObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.LocalDate
+import java.time.LocalDateTime
+
+class AulaTest {
+    private fun obj(text: String) = Aula.json.parseToJsonElement(text).jsonObject
+
+    @Test
+    fun pkceChallengeIsSha256Base64Url() {
+        assertEquals("zbkzFD9nfc_awXdCqH8hQJlgJK6pCdlsq6GDA-qroLo", Aula.challenge("testverifier-1234567890abcdefghijklmnop"))
+    }
+
+    @Test
+    fun newLoginPointsAtAulasAuthorizePage() {
+        val login = Aula.newLogin()
+        assertTrue(login.url.startsWith("https://login.aula.dk/simplesaml/module.php/oidc/authorize.php?"))
+        assertTrue(login.url.contains("code_challenge_method=S256"))
+        assertTrue(login.url.contains("state=" + login.state))
+        assertTrue(Aula.isRedirect("https://app-private.aula.dk/?code=abc&state=x"))
+    }
+
+    @Test
+    fun readsTokens() {
+        val tokens = Aula.parseTokens("""{"access_token":"a","refresh_token":"r","expires_in":3600}""", now = 1000)
+        assertEquals("a", tokens.accessToken)
+        assertEquals("r", tokens.refreshToken)
+        assertEquals(1000 + 3_600_000L, tokens.expiresAt)
+        // Uden ny fornyelsesnøgle beholdes den gamle.
+        assertEquals("old", Aula.parseTokens("""{"access_token":"b"}""", 0, previousRefresh = "old").refreshToken)
+    }
+
+    @Test
+    fun turnsHtmlIntoLines() {
+        assertEquals(
+            "Kære forældre\n\nHusk guf på fredag.\nMvh. Lise\n• Saftevand\n• Kage",
+            Aula.plainText("<p>Kære forældre</p><p></p><p>Husk guf p&aring; fredag.<br>Mvh. Lise</p><ul><li>Saftevand</li><li>Kage</li></ul>"),
+        )
+    }
+
+    @Test
+    fun readsThreadWithMessages() {
+        val thread = obj(
+            """{"id":123,"subject":"Juleklip","read":false,"sensitive":false,
+               "latestMessage":{"id":"m2","sendDateTime":"2026-11-28T14:05:00+01:00","text":{"html":"<p>Kort</p>"}},
+               "regardingChildren":[{"profileId":7,"displayName":"Ida Hansen"}]}""",
+        )
+        val messages = Aula.parseMessages(
+            obj(
+                """{"status":{"code":0},"data":{"messages":[
+                   {"id":"m2","messageType":"Message","sendDateTime":"2026-11-28T14:05:00+01:00","sender":{"fullName":"Lise Lærer"},"text":{"html":"<p>Husk guf til juleklip fredag.</p>"}},
+                   {"id":"x","messageType":"RecipientAdded","text":""},
+                   {"id":"m1","messageType":"Message","sendDateTime":"2026-11-27T09:00:00Z","sender":{"fullName":"Ole Far"},"text":{"html":"Hvad skal vi have med?"}}
+                 ]}}""",
+            ),
+        )
+        assertEquals(2, messages.size)
+        val item = Aula.threadItem(thread, messages, emptyMap())
+        assertEquals("besked-123", item.id)
+        assertEquals("Juleklip", item.title)
+        assertEquals("Lise Lærer", item.from)
+        assertEquals("2026-11-28T14:05", item.time)
+        assertEquals(listOf("Ida"), item.children)
+        assertTrue(item.unread)
+        // Ældste først, og hver besked med afsender.
+        assertTrue(item.text.indexOf("Hvad skal vi have med?") < item.text.indexOf("Husk guf"))
+        assertTrue(item.text.contains("Ole Far, 27. nov. kl. 10.00:") || item.text.contains("Ole Far, "))
+        assertEquals("https://www.aula.dk/portal/#/beskeder/123", item.url)
+    }
+
+    @Test
+    fun readsPosts() {
+        val posts = Aula.parsePosts(
+            obj(
+                """{"data":{"posts":[{"id":9,"title":"Julefest","timestamp":"2026-11-20T08:00:00Z",
+                   "ownerProfile":{"fullName":"SFO Solsikken"},"content":{"html":"<p>Julefest 10. december kl. 16.</p>"}}]}}""",
+            ),
+        )
+        assertEquals("opslag-9", posts.single().id)
+        assertEquals("SFO Solsikken", posts.single().from)
+        assertEquals("Julefest 10. december kl. 16.", posts.single().text)
+        assertEquals("2026-11-20T09:00", posts.single().time)
+    }
+
+    @Test
+    fun readsWeekLettersFromMinUddannelse() {
+        val body = """{"personer":[{"navn":"Ida Hansen","institutioner":[{"navn":"Skolen","ugebreve":[
+            {"tilknytningId":5,"tilknytningNavn":"2.A","uge":49,"indhold":"<p>Tirsdag er der skovtur. Husk gummistøvler.</p>"},
+            {"tilknytningId":6,"tilknytningNavn":"Kor","uge":49,"indhold":""}]}]}]}"""
+        val items = Aula.parseMinUddannelse(body, LocalDate.of(2026, 12, 2))
+        assertEquals(1, items.size)
+        assertEquals("ugeplan", items[0].kind)
+        assertEquals(listOf("Ida"), items[0].children)
+        assertEquals("2026-11-30T00:00", items[0].time)
+        assertTrue(items[0].title.contains("uge 49"))
+    }
+
+    @Test
+    fun readsMeebookWeekplan() {
+        val body = """[{"name":"Emil Hansen","unilogin":"emil1","weekPlan":[
+            {"date":"mandag 30. nov.","tasks":[{"title":"Dansk","content":"<p>Læs side 4</p>"}]},
+            {"date":"tirsdag 1. dec.","tasks":[]}]}]"""
+        val item = Aula.parseMeebook(body, LocalDate.of(2026, 11, 30)).single()
+        assertEquals(listOf("Emil"), item.children)
+        assertEquals("mandag 30. nov.\n• Dansk: Læs side 4", item.text)
+    }
+
+    @Test
+    fun parsesTimesInDanishTime() {
+        assertEquals(LocalDateTime.of(2026, 7, 1, 14, 0), Aula.parseTime("2026-07-01T12:00:00Z"))
+        assertEquals(LocalDateTime.of(2026, 7, 1, 12, 0), Aula.parseTime("2026-07-01T12:00:00"))
+    }
+
+    @Test
+    fun buildsClaudeRequestWithSchema() {
+        val items = listOf(AulaItem(id = "besked-1", kind = "besked", title = "Juleklip", text = "Husk guf fredag", time = "2026-11-28T14:05"))
+        val body = ClaudeReminders.requestBody(items, LocalDate.of(2026, 11, 30))
+        val root = obj(body)
+        assertEquals(ClaudeReminders.MODEL, root["model"].toString().trim('"'))
+        assertTrue("output_config" in root)
+        assertTrue(body.contains("besked-1"))
+        assertTrue(body.contains("den 2026-11-30"))
+    }
+
+    @Test
+    fun readsClaudeAnswerAndDropsPastDates() {
+        val answer = """{"reminders":[
+            {"date":"2026-12-04","time":"","title":"Medbring guf til juleklip","details":"Ida skal have guf med.","child":"Ida","kind":"medbring","source":"besked-1"},
+            {"date":"2026-11-20","time":"","title":"Gammel ting","details":"","child":"","kind":"andet","source":"x"},
+            {"date":"","time":"","title":"Aflever samtykke","details":"","child":"","kind":"frist","source":"opslag-2"},
+            {"date":"2026-12-02","time":"8:15","title":"Skovtur","details":"","child":"","kind":"bogstavsuppe","source":"u"}
+        ]}"""
+        val body = """{"id":"msg","type":"message","role":"assistant","content":[
+            {"type":"thinking","thinking":"..."},
+            {"type":"text","text":${Aula.json.encodeToString(kotlinx.serialization.json.JsonPrimitive.serializer(), kotlinx.serialization.json.JsonPrimitive(answer))}}]}"""
+        val reminders = ClaudeReminders.parseResponse(body, LocalDate.of(2026, 11, 30))
+        assertEquals(listOf("Skovtur", "Medbring guf til juleklip", "Aflever samtykke"), reminders.map { it.title })
+        assertEquals("andet", reminders[0].kind)
+        assertEquals("8:15", reminders[0].time)
+        assertEquals("Ida", reminders[1].child)
+    }
+}
