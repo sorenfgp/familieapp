@@ -172,7 +172,7 @@ data class MirroredEvent(
 
 /**
  * En aftale eller huskeseddel, der kun findes i familieappen og ikke lægges i Google Kalender.
- * Fx en ting fra Aula-huskelisten. Vises kun for forældre.
+ * Fx en ting fra Aula-huskelisten. Hele familien ser den i appen. Kun forældre kan oprette og slette.
  */
 @Serializable
 data class AppEvent(

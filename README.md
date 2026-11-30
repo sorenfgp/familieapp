@@ -2,7 +2,7 @@
 
 Android-app til familiens madplan, opskrifter og indkøb. Skrevet i Kotlin med Jetpack Compose.
 
-## Hvad appen kan (version 0.34)
+## Hvad appen kan (version 0.35)
 
 - **Profiler:** hver telefon eller tablet vælger en profil. Forældreprofiler kræver forælder-PIN. Avataren øverst fører til familie og indstillinger.
 - **Madplan:** en eller flere retter pr. dag (fx små retter eller en dessert), uge for uge fra søndag til lørdag. Vælg fra opskrifterne eller skriv en ret selv. Byt to retter eller flyt en ret til en anden dag med pilene ved retten. Tryk på en ret uden opskrift for at importere eller skrive en, som så kobles til retten.
@@ -12,7 +12,7 @@ Android-app til familiens madplan, opskrifter og indkøb. Skrevet i Kotlin med J
 - **Faste varer:** en redigerbar liste (morgenmad, madpakker), som lægges på ugens liste med ét tryk.
 - **Kalender:** forældrene vælger én fælles Google-kalender. Appen viser dens aftaler sammen med aftensmaden og opretter nye aftaler direkte i den. Børnene behøver ingen Google-konto. Hver aftale kan angive, hvem den gælder for (gemt som en "Hvem:"-linje i aftalens beskrivelse). Faste aftaler (fx hver tirsdag) kan oprettes, og enkelte gange eller en hel periode kan aflyses. Aftaler kan vare flere dage, flyttes og slettes. Uge- og månedsvisning.
 - **Forside:** hver profil vælger sine kort og deres rækkefølge: vejret i Hillerød morgen, middag og aften med regntidspunkt (Open-Meteo), S-tog linje A med forsinkelser, aflysninger og driftsmeddelelser (mittog.dk, uofficielt, kræver ingen nøgle): før kl. 12 fra Favrholm til Nørreport, derefter fra Nørreport til Favrholm sammen med seneste metro fra Christianshavn til hvert tog og metroens driftsstatus (m.dk, uofficielt), aftensmad, pligter, indkøbsliste, kalender og herrelandsholdets kommende kampe (ESPN, uofficielt API).
-- **Aula (kun forældre, kun på den enkelte telefon):** log ind med MitID i appen og hent beskeder, opslag og ugeplaner (Min Uddannelse og Meebook) fra den seneste måned. Claude (Anthropics API, egen API-nøgle) kan læse teksterne og lave en huskeliste med datoer, fx guf til en fest, og hver ting kan gemmes med ét tryk i familieappens egen kalender, som kun ses af forældre i appen og ikke kommer i Google Kalender. Aulas egen kalendersynkronisering kan vises i kalenderen og slås til og fra. Aula har intet officielt API: appen logger ind som Aulas egen app (samme metode som open source-projekterne aula og hass-aula) og kan holde op med at virke, når Aula ændrer noget.
+- **Aula (kun forældre, kun på den enkelte telefon):** log ind med MitID i appen og hent beskeder, opslag og ugeplaner (Min Uddannelse og Meebook) fra den seneste måned. Claude (Anthropics API, egen API-nøgle) kan læse teksterne og lave en huskeliste med datoer, fx guf til en fest, og hver ting kan gemmes med ét tryk i familieappens egen kalender, som hele familien kan se i appen, men som ikke kommer i Google Kalender. Aulas egen kalendersynkronisering kan vises i kalenderen og slås til og fra. Aula har intet officielt API: appen logger ind som Aulas egen app (samme metode som open source-projekterne aula og hass-aula) og kan holde op med at virke, når Aula ændrer noget.
 - **Pligter:** faste pligter (barn og ugedage) og ad hoc-pligter med belønning. Barnet melder en pligt udført, en forælder bekræfter eller markerer den som ikke udført, og alle kan se hvem der gjorde hvad.
 
 ### Sådan virker kalenderen

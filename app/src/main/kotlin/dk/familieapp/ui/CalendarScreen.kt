@@ -120,7 +120,7 @@ fun CalendarScreen(vm: AppViewModel, nav: androidx.navigation.NavController) {
     var aulaEvents by remember { mutableStateOf(emptyList<CalendarEvent>()) }
     var aulaChoosing by remember { mutableStateOf(false) }
     var openAula by remember { mutableStateOf<CalendarEvent?>(null) }
-    // Familieappens egen kalender: kun i appen, kun for forældre.
+    // Familieappens egen kalender: kun i appen, ikke i Google. Hele familien ser den, kun forældre kan slette.
     val appEvents by vm.appEvents.collectAsStateWithLifecycle()
     var openApp by remember { mutableStateOf<dk.familieapp.data.AppEvent?>(null) }
 
@@ -212,8 +212,8 @@ fun CalendarScreen(vm: AppViewModel, nav: androidx.navigation.NavController) {
     val dayEvents = events.filter { it.isOn(selected) }
     val shownAula = if (aulaOn) aulaEvents else emptyList()
     val dayAula = shownAula.filter { it.isOn(selected) }
-    val shownApp = if (isParent) appEvents.mapNotNull { AppCalendar.asEvent(it, zone) } else emptyList()
-    val dayApp = if (isParent) appEvents.filter { it.date == selected.toString() }.sortedBy { it.time } else emptyList()
+    val shownApp = appEvents.mapNotNull { AppCalendar.asEvent(it, zone) }
+    val dayApp = appEvents.filter { it.date == selected.toString() }.sortedBy { it.time }
     val dayMeals = meals.onDate(selectedIso)
 
     Box(Modifier.fillMaxSize()) {
@@ -508,15 +508,17 @@ fun CalendarScreen(vm: AppViewModel, nav: androidx.navigation.NavController) {
                     )
                     if (event.details.isNotBlank()) Text(event.details, fontSize = 14.sp, lineHeight = 19.sp)
                     if (event.source.isNotBlank()) Text("Fra ${event.source}", fontSize = 13.sp, color = Muted)
-                    Text("Gemt i familieappens kalender. Den ses kun af forældre i appen, ikke i Google Kalender.", fontSize = 12.sp, color = Muted)
+                    Text("Gemt i familieappens kalender. Hele familien kan se den i appen, men den kommer ikke i Google Kalender.", fontSize = 12.sp, color = Muted)
                 }
             },
             confirmButton = { TextButton(onClick = { openApp = null }) { Text("Luk") } },
             dismissButton = {
-                TextButton(onClick = {
-                    vm.deleteAppEvent(event)
-                    openApp = null
-                }) { Text("Slet", color = Color(0xFFC8641B)) }
+                if (isParent) {
+                    TextButton(onClick = {
+                        vm.deleteAppEvent(event)
+                        openApp = null
+                    }) { Text("Slet", color = Color(0xFFC8641B)) }
+                }
             },
         )
     }
