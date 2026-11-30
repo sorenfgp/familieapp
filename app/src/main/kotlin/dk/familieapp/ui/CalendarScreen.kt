@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dk.familieapp.data.AppCalendar
 import dk.familieapp.data.CalendarEvent
 import dk.familieapp.data.CalendarMath
 import dk.familieapp.data.CalendarMirror
