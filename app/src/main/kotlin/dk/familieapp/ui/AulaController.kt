@@ -88,7 +88,7 @@ class AulaController(context: Context, private val scope: CoroutineScope) {
         }
     }
 
-    fun setClaudeKey(key: String) {
+    fun saveClaudeKey(key: String) {
         storage.saveClaudeKey(key)
         claudeKey = key.trim()
     }

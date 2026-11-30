@@ -194,7 +194,7 @@ fun AulaScreen(vm: AppViewModel, nav: NavController) {
                 WhiteCard {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (aula.claudeKey.isBlank()) {
-                            ClaudeKeySetup(onSave = { aula.setClaudeKey(it) })
+                            ClaudeKeySetup(onSave = { aula.saveClaudeKey(it) })
                         } else {
                             Text(
                                 if (snapshot.remindersAt > 0) "Claude læste Aula ${whenLabel(snapshot.remindersAt)}"
@@ -275,7 +275,7 @@ fun AulaScreen(vm: AppViewModel, nav: NavController) {
                     }
                 }
                 item {
-                    TextButton(onClick = { aula.setClaudeKey("") }) { Text("Skift API-nøgle til Claude", fontSize = 13.sp) }
+                    TextButton(onClick = { aula.saveClaudeKey("") }) { Text("Skift API-nøgle til Claude", fontSize = 13.sp) }
                 }
             }
 
