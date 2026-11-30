@@ -174,4 +174,13 @@ class AulaTest {
         assertTrue(ClaudeReminders.errorMessage(401, "").contains("API-nøglen"))
         assertEquals("Claude svarede med fejl 500.", ClaudeReminders.errorMessage(500, "ikke json"))
     }
+
+    @Test
+    fun hidesWebViewFromMitid() {
+        val wv = "Mozilla/5.0 (Linux; Android 14; Pixel 8; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.135 Mobile Safari/537.36"
+        assertEquals(
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.135 Mobile Safari/537.36",
+            Aula.mobileUserAgent(wv),
+        )
+    }
 }

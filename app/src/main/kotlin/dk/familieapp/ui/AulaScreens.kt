@@ -441,6 +441,39 @@ private fun AulaItemCard(item: AulaItem, expanded: Boolean, onToggle: () -> Unit
 }
 
 /**
+ * Åbner [uri] i en anden app, hvis det er et link til en app (fx MitID-appen) og ikke en
+ * almindelig webside. Giver true, hvis en app tog over. Aulas egne adresser bliver i appen,
+ * så Aulas app (hvis den er installeret) ikke overtager login.
+ */
+private fun openInOtherApp(context: android.content.Context, uri: Uri): Boolean {
+    val scheme = uri.scheme.orEmpty()
+    val host = uri.host.orEmpty()
+    if (scheme == "http" || scheme == "https") {
+        // Selve login-siderne (Aula, UniLogin, MitID-mægleren) skal altid blive i appen.
+        val loginPage = listOf("aula.dk", "unilogin.dk", "stil.dk").any { host == it || host.endsWith(".$it") } ||
+            host.contains("broker") || host.startsWith("nemlog-in")
+        if (loginPage) return false
+        val intent = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            // Kun hvis en app (ikke en browser) kan åbne linket, fx MitID-appens app-skift.
+            return runCatching {
+                context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_REQUIRE_NON_BROWSER))
+                true
+            }.getOrDefault(false)
+        }
+        val mitidSwitch = host.endsWith("mitid.dk") && uri.toString().contains("appswitch", ignoreCase = true)
+        if (!mitidSwitch) return false
+        return runCatching { context.startActivity(intent); true }.getOrDefault(false)
+    }
+    // mitid://, intent:// og lignende.
+    runCatching {
+        val intent = if (scheme == "intent") Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME) else Intent(Intent.ACTION_VIEW, uri)
+        context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+    return true
+}
+
+/**
  * Aulas egen login-side med MitID i et WebView. Når Aula sender videre til appens
  * adresse, tages koden ud og byttes til nøgler. Adgangskoden ser appen aldrig.
  */
@@ -452,6 +485,7 @@ fun AulaLoginScreen(vm: AppViewModel, nav: NavController) {
     val login = remember { Aula.newLogin().also { aula.pendingLogin = it } }
     var finishing by remember { mutableStateOf(false) }
     var progress by remember { mutableIntStateOf(0) }
+    var desktop by rememberSaveable { mutableStateOf(false) }
 
     fun finish(url: String) {
         if (finishing) return
@@ -468,7 +502,7 @@ fun AulaLoginScreen(vm: AppViewModel, nav: NavController) {
             nav.popBackStack()
         })
         Text(
-            if (finishing) "Henter fra Aula …" else "Log ind som forælder med MitID: skriv dit MitID-bruger-id, godkend beskeden i MitID-appen, og vend tilbage hertil.",
+            if (finishing) "Henter fra Aula …" else "Log ind som forælder med MitID. Når MitID-appen åbner, så swipe for at godkende, og vend tilbage hertil.",
             Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
             fontSize = 14.sp,
             color = Muted,
@@ -477,59 +511,62 @@ fun AulaLoginScreen(vm: AppViewModel, nav: NavController) {
             LinearProgressIndicator(Modifier.fillMaxWidth())
         }
         if (!finishing) {
-            AndroidView(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                factory = { ctx ->
-                    CookieManager.getInstance().setAcceptCookie(true)
-                    WebView(ctx).apply {
-                        settings.javaScriptEnabled = true
-                        settings.domStorageEnabled = true
-                        // MitID understøtter ikke login inde i apps på mobil: skiftet til MitID-appen fejler.
-                        // Som computerbrowser bruger MitID i stedet en besked i MitID-appen, som man godkender.
-                        settings.userAgentString = Aula.DESKTOP_USER_AGENT
-                        settings.useWideViewPort = true
-                        settings.loadWithOverviewMode = true
-                        settings.setSupportZoom(true)
-                        settings.builtInZoomControls = true
-                        settings.displayZoomControls = false
-                        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                        webChromeClient = object : android.webkit.WebChromeClient() {
-                            override fun onProgressChanged(view: WebView, newProgress: Int) {
-                                progress = newProgress
+            // Telefon-visning (standard): MitID-appen åbnes, og man swiper.
+            // Computer-visning er reserven: MitID viser en QR-kode eller sender en besked.
+            key(desktop) {
+                AndroidView(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    factory = { ctx ->
+                        CookieManager.getInstance().setAcceptCookie(true)
+                        WebView(ctx).apply {
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            settings.userAgentString = if (desktop) Aula.DESKTOP_USER_AGENT else Aula.mobileUserAgent(settings.userAgentString)
+                            if (desktop) {
+                                settings.useWideViewPort = true
+                                settings.loadWithOverviewMode = true
+                                settings.setSupportZoom(true)
+                                settings.builtInZoomControls = true
+                                settings.displayZoomControls = false
                             }
-                        }
-                        webViewClient = object : WebViewClient() {
-                            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                                val url = request.url.toString()
-                                if (Aula.isRedirect(url)) {
-                                    finish(url)
-                                    return true
+                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                            webChromeClient = object : android.webkit.WebChromeClient() {
+                                override fun onProgressChanged(view: WebView, newProgress: Int) {
+                                    progress = newProgress
                                 }
-                                val scheme = request.url.scheme.orEmpty()
-                                val host = request.url.host.orEmpty()
-                                val appSwitch = host.endsWith("mitid.dk") && (host.startsWith("appswitch") || url.contains("appswitch", ignoreCase = true))
-                                if (scheme != "http" && scheme != "https" || appSwitch) {
-                                    // Fx et link, der åbner MitID-appen.
-                                    runCatching {
-                                        val intent = if (scheme == "intent") Intent.parseUri(url, Intent.URI_INTENT_SCHEME) else Intent(Intent.ACTION_VIEW, request.url)
-                                        ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            }
+                            webViewClient = object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                                    val url = request.url.toString()
+                                    if (Aula.isRedirect(url)) {
+                                        finish(url)
+                                        return true
                                     }
-                                    return true
+                                    return openInOtherApp(ctx, request.url)
                                 }
-                                return false
-                            }
 
-                            override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
-                                if (Aula.isRedirect(url)) {
-                                    view.stopLoading()
-                                    finish(url)
+                                override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                                    if (Aula.isRedirect(url)) {
+                                        view.stopLoading()
+                                        finish(url)
+                                    }
                                 }
                             }
+                            loadUrl(login.url)
                         }
-                        loadUrl(login.url)
-                    }
-                },
-            )
+                    },
+                )
+            }
+            TextButton(
+                onClick = { desktop = !desktop },
+                modifier = Modifier.padding(horizontal = 12.dp),
+            ) {
+                Text(
+                    if (desktop) "Tilbage til telefon-visning (swipe i MitID-appen)"
+                    else "Åbner MitID-appen ikke? Prøv computer-visning",
+                    fontSize = 13.sp,
+                )
+            }
         }
     }
 }
