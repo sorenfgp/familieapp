@@ -2,7 +2,7 @@
 
 Android-app til familiens madplan, opskrifter og indkøb. Skrevet i Kotlin med Jetpack Compose.
 
-## Hvad appen kan (version 0.33)
+## Hvad appen kan (version 0.34)
 
 - **Profiler:** hver telefon eller tablet vælger en profil. Forældreprofiler kræver forælder-PIN. Avataren øverst fører til familie og indstillinger.
 - **Madplan:** en eller flere retter pr. dag (fx små retter eller en dessert), uge for uge fra søndag til lørdag. Vælg fra opskrifterne eller skriv en ret selv. Byt to retter eller flyt en ret til en anden dag med pilene ved retten. Tryk på en ret uden opskrift for at importere eller skrive en, som så kobles til retten.

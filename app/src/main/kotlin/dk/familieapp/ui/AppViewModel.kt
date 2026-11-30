@@ -392,7 +392,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (!isParent || event.title.isBlank() || event.date.isBlank()) return
         put(
             Cols.appEvents,
-            if (event.id.isBlank()) event.copy(id = newId(), createdBy = me.value?.id.orEmpty(), createdAt = now()) else event,
+            event.copy(
+                id = event.id.ifBlank { newId() },
+                createdBy = event.createdBy.ifBlank { me.value?.id.orEmpty() },
+                createdAt = if (event.createdAt == 0L) now() else event.createdAt,
+            ),
         )
     }
 

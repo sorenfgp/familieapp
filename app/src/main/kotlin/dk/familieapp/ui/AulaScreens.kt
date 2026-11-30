@@ -32,6 +32,7 @@ import androidx.navigation.NavController
 import dk.familieapp.data.Aula
 import dk.familieapp.data.AulaItem
 import dk.familieapp.data.AulaReminder
+import dk.familieapp.data.AulaToCalendar
 import dk.familieapp.data.ClaudeReminders
 import dk.familieapp.data.Dates
 import dk.familieapp.data.DeviceCalendar
@@ -102,23 +103,37 @@ fun AulaScreen(vm: AppViewModel, nav: NavController) {
     }
     LaunchedEffect(granted) { if (granted) calendars = repo.calendars() }
 
-    /** Gemmer i familieappens egen kalender, ikke i Google. */
+    val appEvents by vm.appEvents.collectAsStateWithLifecycle()
+
+    /** Gemmer i familieappens egen kalender, ikke i Google. Ligger den der allerede, sker der ikke noget. */
     fun addToCalendar(reminder: AulaReminder) {
-        if (runCatching { LocalDate.parse(reminder.date) }.isFailure) return
-        val source = snapshot.items.firstOrNull { it.id == reminder.sourceId }
-        vm.saveAppEvent(
-            dk.familieapp.data.AppEvent(
-                date = reminder.date,
-                time = reminder.time.takeIf { runCatching { LocalTime.parse(it.padStart(5, '0')) }.isSuccess }
-                    ?.padStart(5, '0').orEmpty(),
-                title = reminder.title,
-                details = reminder.details,
-                child = reminder.child,
-                source = listOfNotNull("Aula", source?.title).joinToString(": "),
-            ),
-        )
+        if (!AulaToCalendar.fits(reminder)) return
+        if (!AulaToCalendar.isDuplicate(reminder, appEvents)) {
+            vm.saveAppEvent(AulaToCalendar.toEvent(reminder, snapshot.items.firstOrNull { it.id == reminder.sourceId }?.title))
+            context.toast("Gemt i familieappens kalender")
+        } else {
+            context.toast("Ligger allerede i kalenderen")
+        }
         aula.markHandled(reminder)
-        context.toast("Gemt i familieappens kalender")
+    }
+
+    /** Gemmer alle ting med dato, som ikke allerede ligger i kalenderen. */
+    fun addAllToCalendar() {
+        val candidates = snapshot.reminders.filter { AulaToCalendar.fits(it) }
+        val toAdd = AulaToCalendar.toAdd(candidates, appEvents)
+        toAdd.forEach { r ->
+            vm.saveAppEvent(AulaToCalendar.toEvent(r, snapshot.items.firstOrNull { it.id == r.sourceId }?.title))
+        }
+        candidates.forEach { aula.markHandled(it) }
+        val skipped = candidates.size - toAdd.size
+        context.toast(
+            when {
+                candidates.isEmpty() -> "Ingen ting med dato at gemme"
+                toAdd.isEmpty() -> "Alt ligger allerede i kalenderen"
+                skipped > 0 -> "${toAdd.size} gemt i kalenderen, $skipped lå der allerede"
+                else -> "${toAdd.size} gemt i kalenderen"
+            },
+        )
     }
 
     val open = snapshot.reminders.filter { it.id !in snapshot.handled }
@@ -205,6 +220,20 @@ fun AulaScreen(vm: AppViewModel, nav: NavController) {
                                 Text("Hent først fra Aula.", fontSize = 13.sp, color = Muted)
                             }
                             aula.claudeError?.let { Text(it, fontSize = 14.sp, color = Warn) }
+                            val dated = snapshot.reminders.filter { AulaToCalendar.fits(it) }
+                            if (dated.isNotEmpty()) {
+                                val missing = AulaToCalendar.toAdd(dated, appEvents).size
+                                OutlinedButton(
+                                    onClick = { addAllToCalendar() },
+                                    enabled = missing > 0,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        if (missing > 0) "Gem alle i kalenderen ($missing)" else "Alt med dato ligger i kalenderen",
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
                         }
                     }
                 }

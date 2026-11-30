@@ -187,6 +187,8 @@ data class AppEvent(
     val child: String = "",
     /** Hvor den kommer fra, fx "Aula: Juleklip i 2.A". */
     val source: String = "",
+    /** Id på teksten i Aula, den kommer fra. Bruges til at undgå dobbelte. */
+    val sourceId: String = "",
     val createdBy: String = "",
     val createdAt: Long = 0,
 )

@@ -196,4 +196,34 @@ class AulaTest {
         assertEquals(LocalDateTime.of(2026, 12, 4, 8, 15).atZone(zone).toInstant().toEpochMilli(), timed.begin)
         assertEquals(null, dk.familieapp.data.AppCalendar.asEvent(dk.familieapp.data.AppEvent(id = "c", date = ""), zone))
     }
+
+    @Test
+    fun savesAllWithoutDuplicates() {
+        fun r(id: String, date: String, title: String, source: String = "besked-1", child: String = "") =
+            dk.familieapp.data.AulaReminder(id = id, date = date, title = title, sourceId = source, child = child)
+        val reminders = listOf(
+            r("1", "2026-12-04", "Medbring guf til juleklip", child = "Ida"),
+            r("2", "", "Aflever samtykke"),
+            r("3", "2026-12-02", "Skovtur", source = "ugeplan-1"),
+            r("4", "2026-12-02", "Skovtur!", source = "opslag-2"),
+        )
+        val first = AulaToCalendarTest.add(reminders, emptyList())
+        // Uden dato kommer ikke med, og "Skovtur!" er den samme som "Skovtur".
+        assertEquals(listOf("1", "3"), first.map { it.id })
+
+        val saved = first.map { dk.familieapp.data.AulaToCalendar.toEvent(it, null) }
+        assertTrue(AulaToCalendarTest.add(reminders, saved).isEmpty())
+
+        // Claude har formuleret titlen anderledes, men samme dag, tekst og barn: stadig dobbelt.
+        val reworded = r("9", "2026-12-04", "Husk guf til juleklippedag", child = "Ida")
+        assertTrue(AulaToCalendarTest.add(listOf(reworded), saved).isEmpty())
+        // En anden dag er en ny ting.
+        assertEquals(1, AulaToCalendarTest.add(listOf(r("10", "2026-12-11", "Medbring guf til juleklip", child = "Ida")), saved).size)
+        assertEquals("08:15", dk.familieapp.data.AulaToCalendar.toEvent(r("5", "2026-12-02", "x").copy(time = "8:15"), null).time)
+    }
+
+    private object AulaToCalendarTest {
+        fun add(r: List<dk.familieapp.data.AulaReminder>, existing: List<dk.familieapp.data.AppEvent>) =
+            dk.familieapp.data.AulaToCalendar.toAdd(r, existing)
+    }
 }

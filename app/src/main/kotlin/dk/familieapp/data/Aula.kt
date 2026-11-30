@@ -568,3 +568,45 @@ object Aula {
         }
     }
 }
+
+/** Fra Aula-huskeliste til familieappens kalender, uden dobbelte. */
+object AulaToCalendar {
+    private fun normalize(text: String) = text.lowercase().replace(Regex("[^a-zæøå0-9]+"), " ").trim()
+
+    /** Kun ting med en dato hører hjemme i kalenderen. */
+    fun fits(reminder: AulaReminder): Boolean = runCatching { LocalDate.parse(reminder.date) }.isSuccess
+
+    fun eventId(reminder: AulaReminder) = "aula-" + reminder.id
+
+    /**
+     * Ligger tingen der allerede? Samme id, eller samme dag med samme titel, eller samme dag,
+     * samme Aula-tekst og samme barn (Claude kan formulere titlen lidt forskelligt fra gang til gang).
+     */
+    fun isDuplicate(reminder: AulaReminder, existing: List<AppEvent>): Boolean = existing.any { e ->
+        e.id == eventId(reminder) || (
+            e.date == reminder.date && (
+                normalize(e.title) == normalize(reminder.title) ||
+                    (reminder.sourceId.isNotBlank() && e.sourceId == reminder.sourceId && e.child == reminder.child)
+                )
+            )
+    }
+
+    fun toEvent(reminder: AulaReminder, sourceTitle: String?): AppEvent = AppEvent(
+        id = eventId(reminder),
+        date = reminder.date,
+        time = runCatching { java.time.LocalTime.parse(reminder.time.padStart(5, '0')) }.getOrNull()?.toString().orEmpty(),
+        title = reminder.title,
+        details = reminder.details,
+        child = reminder.child,
+        source = listOfNotNull("Aula", sourceTitle).joinToString(": "),
+        sourceId = reminder.sourceId,
+    )
+
+    /** De ting, der skal gemmes, når man trykker "Gem alle": har dato og ligger der ikke i forvejen. */
+    fun toAdd(reminders: List<AulaReminder>, existing: List<AppEvent>): List<AulaReminder> {
+        val added = mutableListOf<AppEvent>()
+        return reminders.filter { r ->
+            fits(r) && !isDuplicate(r, existing + added) && added.add(toEvent(r, null))
+        }
+    }
+}
