@@ -146,4 +146,32 @@ class AulaTest {
         assertEquals("8:15", reminders[0].time)
         assertEquals("Ida", reminders[1].child)
     }
+
+    @Test
+    fun explainsSpendLimitsInDanish() {
+        val own = ClaudeReminders.errorMessage(
+            400,
+            """{"type":"error","error":{"type":"invalid_request_error","message":"You have reached your specified API usage limits. You will regain access on 2026-12-01 at 00:00 UTC."}}""",
+        )
+        assertTrue(own.startsWith("Jeres eget beløbsloft"))
+        assertTrue(own.contains("1. december"))
+        assertTrue(own.contains("Spend limits"))
+
+        val tier = ClaudeReminders.errorMessage(
+            429,
+            """{"type":"error","error":{"type":"rate_limit_error","message":"You have reached your API usage limits: your organization has crossed its monthly API usage threshold. You will regain access on 2027-01-01 at 00:00 UTC.","details":{"error_code":"enforced_spend_limit_reached"}}}""",
+        )
+        assertTrue(tier.startsWith("Kontoens månedlige loft"))
+        assertTrue(tier.contains("1. januar"))
+
+        val credit = ClaudeReminders.errorMessage(
+            400,
+            """{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."}}""",
+        )
+        assertTrue(credit.startsWith("Der er ikke flere kreditter"))
+
+        assertTrue(ClaudeReminders.errorMessage(429, """{"type":"error","error":{"type":"rate_limit_error","message":"Rate limited"}}""").contains("for mange kald"))
+        assertTrue(ClaudeReminders.errorMessage(401, "").contains("API-nøglen"))
+        assertEquals("Claude svarede med fejl 500.", ClaudeReminders.errorMessage(500, "ikke json"))
+    }
 }

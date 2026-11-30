@@ -154,6 +154,40 @@ object ClaudeReminders {
         }.distinctBy { it.id }.sortedWith(compareBy<AulaReminder> { it.date.isEmpty() }.thenBy { it.date }.thenBy { it.time })
     }
 
+    /**
+     * Fejlbesked på dansk ud fra Anthropics svar. Skelner mellem eget beløbsloft, kontoens
+     * månedsloft, tom kredit og almindelig travlhed.
+     */
+    fun errorMessage(code: Int, body: String): String {
+        val error = runCatching { Aula.json.parseToJsonElement(body).jsonObject["error"] as? JsonObject }.getOrNull()
+        val type = (error?.get("type") as? JsonPrimitive)?.contentOrNull.orEmpty()
+        val message = (error?.get("message") as? JsonPrimitive)?.contentOrNull.orEmpty()
+        val errorCode = ((error?.get("details") as? JsonObject)?.get("error_code") as? JsonPrimitive)?.contentOrNull.orEmpty()
+        val until = Regex("""\d{4}-\d{2}-\d{2}""").find(message)?.value
+            ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+            ?.let { " Claude kan bruges igen fra ${Dates.long(it)}." }
+            ?: " Claude kan bruges igen fra den 1. i næste måned."
+        val lower = message.lowercase()
+        return when {
+            code == 401 || type == "authentication_error" ->
+                "Claude afviste API-nøglen. Tjek den under \"Skift API-nøgle til Claude\"."
+            lower.startsWith("you have reached your specified") ->
+                "Jeres eget beløbsloft for Claude er nået for denne måned.$until " +
+                    "Loftet kan hæves på platform.claude.com under Settings → Spend limits."
+            errorCode == "enforced_spend_limit_reached" || lower.contains("monthly api usage threshold") ->
+                "Kontoens månedlige loft hos Anthropic er nået.$until"
+            lower.contains("credit balance") ->
+                "Der er ikke flere kreditter på Claude-kontoen. Fyld op på platform.claude.com under Billing."
+            code == 529 || type == "overloaded_error" ->
+                "Claude er overbelastet lige nu. Prøv igen om lidt."
+            code == 429 ->
+                "Claude får for mange kald lige nu. Prøv igen om et minut."
+            code == 403 || type == "permission_error" ->
+                "API-nøglen har ikke adgang til ${MODEL}. Tjek nøglen og kontoen på platform.claude.com."
+            else -> "Claude svarede med fejl $code." + (if (message.isNotBlank()) " ($message)" else "")
+        }
+    }
+
     suspend fun find(apiKey: String, items: List<AulaItem>, today: LocalDate = LocalDate.now()): List<AulaReminder> =
         withContext(Dispatchers.IO) {
             if (items.isEmpty()) return@withContext emptyList()
@@ -174,11 +208,7 @@ object ClaudeReminders {
                 code = retry.first
                 body = retry.second
             }
-            when {
-                code == 401 -> throw IllegalStateException("Claude afviste API-nøglen. Tjek den under indstillingerne.")
-                code == 429 -> throw IllegalStateException("Claude har for travlt, eller kontoen er nået sin grænse. Prøv igen om lidt.")
-                code !in 200..299 -> throw IllegalStateException("Claude svarede med fejl $code.")
-            }
+            if (code !in 200..299) throw IllegalStateException(errorMessage(code, body))
             parseResponse(body, today)
         }
 }
