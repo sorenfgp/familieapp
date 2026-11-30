@@ -385,7 +385,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- Familiekalender: kopi til enheder uden adgang til Google-kalenderen ----
 
-    /** Familieappens egen kalender (kun i appen, kun for forældre). */
+    /** Familieappens egen kalender (kun i appen). Alle ser den, kun forældre opretter og sletter. */
     val appEvents: StateFlow<List<AppEvent>> = observe(Cols.appEvents)
 
     fun saveAppEvent(event: AppEvent) {
