@@ -133,6 +133,9 @@ object Aula {
     const val PORTAL = "https://www.aula.dk/portal/#"
     private const val MIN_UDDANNELSE = "https://api.minuddannelse.net/aula"
     private const val MEEBOOK = "https://app.meebook.com/aulaapi"
+    /** Login-siden udgiver sig for at være Chrome på en computer, så MitID bruger godkendelse i appen. */
+    const val DESKTOP_USER_AGENT =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36"
     private const val USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36"
 

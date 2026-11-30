@@ -468,7 +468,7 @@ fun AulaLoginScreen(vm: AppViewModel, nav: NavController) {
             nav.popBackStack()
         })
         Text(
-            if (finishing) "Henter fra Aula …" else "Log ind som forælder med MitID. Godkend i MitID-appen, når den beder om det.",
+            if (finishing) "Henter fra Aula …" else "Log ind som forælder med MitID: skriv dit MitID-bruger-id, godkend beskeden i MitID-appen, og vend tilbage hertil.",
             Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
             fontSize = 14.sp,
             color = Muted,
@@ -484,6 +484,14 @@ fun AulaLoginScreen(vm: AppViewModel, nav: NavController) {
                     WebView(ctx).apply {
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
+                        // MitID understøtter ikke login inde i apps på mobil: skiftet til MitID-appen fejler.
+                        // Som computerbrowser bruger MitID i stedet en besked i MitID-appen, som man godkender.
+                        settings.userAgentString = Aula.DESKTOP_USER_AGENT
+                        settings.useWideViewPort = true
+                        settings.loadWithOverviewMode = true
+                        settings.setSupportZoom(true)
+                        settings.builtInZoomControls = true
+                        settings.displayZoomControls = false
                         CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                         webChromeClient = object : android.webkit.WebChromeClient() {
                             override fun onProgressChanged(view: WebView, newProgress: Int) {
@@ -498,7 +506,9 @@ fun AulaLoginScreen(vm: AppViewModel, nav: NavController) {
                                     return true
                                 }
                                 val scheme = request.url.scheme.orEmpty()
-                                if (scheme != "http" && scheme != "https") {
+                                val host = request.url.host.orEmpty()
+                                val appSwitch = host.endsWith("mitid.dk") && (host.startsWith("appswitch") || url.contains("appswitch", ignoreCase = true))
+                                if (scheme != "http" && scheme != "https" || appSwitch) {
                                     // Fx et link, der åbner MitID-appen.
                                     runCatching {
                                         val intent = if (scheme == "intent") Intent.parseUri(url, Intent.URI_INTENT_SCHEME) else Intent(Intent.ACTION_VIEW, request.url)
