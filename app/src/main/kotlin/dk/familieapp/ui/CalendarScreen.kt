@@ -119,6 +119,9 @@ fun CalendarScreen(vm: AppViewModel, nav: androidx.navigation.NavController) {
     var aulaEvents by remember { mutableStateOf(emptyList<CalendarEvent>()) }
     var aulaChoosing by remember { mutableStateOf(false) }
     var openAula by remember { mutableStateOf<CalendarEvent?>(null) }
+    // Familieappens egen kalender: kun i appen, kun for forældre.
+    val appEvents by vm.appEvents.collectAsStateWithLifecycle()
+    var openApp by remember { mutableStateOf<dk.familieapp.data.AppEvent?>(null) }
 
     // Hent igen, når man kommer tilbage fra kalenderappen.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -208,6 +211,8 @@ fun CalendarScreen(vm: AppViewModel, nav: androidx.navigation.NavController) {
     val dayEvents = events.filter { it.isOn(selected) }
     val shownAula = if (aulaOn) aulaEvents else emptyList()
     val dayAula = shownAula.filter { it.isOn(selected) }
+    val shownApp = if (isParent) appEvents.mapNotNull { AppCalendar.asEvent(it, zone) } else emptyList()
+    val dayApp = if (isParent) appEvents.filter { it.date == selected.toString() }.sortedBy { it.time } else emptyList()
     val dayMeals = meals.onDate(selectedIso)
 
     Box(Modifier.fillMaxSize()) {
@@ -238,7 +243,7 @@ fun CalendarScreen(vm: AppViewModel, nav: androidx.navigation.NavController) {
             )
 
             if (!monthView) {
-                WeekStrip(weekStart, selected, today, events + shownAula) { selectedIso = it.toString() }
+                WeekStrip(weekStart, selected, today, events + shownAula + shownApp) { selectedIso = it.toString() }
             }
 
             LazyColumn(
@@ -248,7 +253,7 @@ fun CalendarScreen(vm: AppViewModel, nav: androidx.navigation.NavController) {
             ) {
                 if (monthView) {
                     item(key = "month") {
-                        MonthGrid(monthStart, gridStart, gridEnd, selected, today, events + shownAula) {
+                        MonthGrid(monthStart, gridStart, gridEnd, selected, today, events + shownAula + shownApp) {
                             selectedIso = it.toString()
                         }
                     }
@@ -356,6 +361,18 @@ fun CalendarScreen(vm: AppViewModel, nav: androidx.navigation.NavController) {
                         profiles = profiles.orEmpty(),
                     )
                 }
+                items(dayApp, key = { "app-" + it.id }) { event ->
+                    AgendaRow(
+                        color = Color(AppCalendar.COLOR),
+                        title = event.title,
+                        detail = listOf(
+                            event.time.replace(':', '.').ifBlank { "Hele dagen" },
+                            event.child,
+                            "kun i appen",
+                        ).filter { it.isNotBlank() }.joinToString(" · "),
+                        onClick = { openApp = event },
+                    )
+                }
                 items(dayAula, key = { "aula-${it.eventId}-${it.begin}" }) { event ->
                     AgendaRow(
                         color = Color(event.color or 0xFF000000.toInt()),
@@ -383,7 +400,7 @@ fun CalendarScreen(vm: AppViewModel, nav: androidx.navigation.NavController) {
                         onClick = null,
                     )
                 }
-                if ((local != null || readsCopy) && dayEvents.isEmpty() && dayMeals.isEmpty() && dayAula.isEmpty()) {
+                if ((local != null || readsCopy) && dayEvents.isEmpty() && dayMeals.isEmpty() && dayAula.isEmpty() && dayApp.isEmpty()) {
                     item(key = "empty") {
                         Text("Ingen aftaler denne dag.", Modifier.padding(vertical = 8.dp), color = Muted)
                     }
@@ -470,6 +487,36 @@ fun CalendarScreen(vm: AppViewModel, nav: androidx.navigation.NavController) {
                 aulaChoosing = false
             },
             onDismiss = { aulaChoosing = false },
+        )
+    }
+
+    openApp?.let { event ->
+        AlertDialog(
+            onDismissRequest = { openApp = null },
+            title = { Text(event.title) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        listOf(
+                            runCatching { Dates.long(LocalDate.parse(event.date)) }.getOrDefault(event.date),
+                            event.time.replace(':', '.').let { if (it.isBlank()) "" else "kl. $it" },
+                            event.child,
+                        ).filter { it.isNotBlank() }.joinToString(" · "),
+                        fontSize = 14.sp,
+                        color = Muted,
+                    )
+                    if (event.details.isNotBlank()) Text(event.details, fontSize = 14.sp, lineHeight = 19.sp)
+                    if (event.source.isNotBlank()) Text("Fra ${event.source}", fontSize = 13.sp, color = Muted)
+                    Text("Gemt i familieappens kalender. Den ses kun af forældre i appen, ikke i Google Kalender.", fontSize = 12.sp, color = Muted)
+                }
+            },
+            confirmButton = { TextButton(onClick = { openApp = null }) { Text("Luk") } },
+            dismissButton = {
+                TextButton(onClick = {
+                    vm.deleteAppEvent(event)
+                    openApp = null
+                }) { Text("Slet", color = Color(0xFFC8641B)) }
+            },
         )
     }
 

@@ -26,6 +26,7 @@ object Cols {
     val categoryOverrides = Col("categoryOverrides", CategoryOverride::class.java, CategoryOverride.serializer(), { it.id }, { o, id -> o.copy(id = id) })
     val calendarRequests = Col("calendarRequests", CalendarRequest::class.java, CalendarRequest.serializer(), { it.id }, { r, id -> r.copy(id = id) })
     val recipeImages = Col("recipeImages", RecipeImage::class.java, RecipeImage.serializer(), { it.id }, { i, id -> i.copy(id = id) })
+    val appEvents = Col("appEvents", AppEvent::class.java, AppEvent.serializer(), { it.id }, { e, id -> e.copy(id = id) })
     val calendarSync = Col("calendarSync", CalendarSyncInfo::class.java, CalendarSyncInfo.serializer(), { it.id }, { s, id -> s.copy(id = id) })
 }
 

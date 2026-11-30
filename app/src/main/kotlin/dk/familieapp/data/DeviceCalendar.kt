@@ -409,3 +409,28 @@ object RRules {
     fun duration(minutes: Long, allDay: Boolean): String =
         if (allDay) "P${maxOf(1L, minutes / (24 * 60))}D" else "PT${minutes}M"
 }
+
+/** Familieappens egen kalender (AppEvent), som almindelige aftaler, så de får prikker i uge- og månedsvisning. */
+object AppCalendar {
+    const val COLOR: Int = 0xFF7B5EA7.toInt()
+
+    fun asEvent(event: AppEvent, zone: java.time.ZoneId): CalendarEvent? {
+        val date = runCatching { LocalDate.parse(event.date) }.getOrNull() ?: return null
+        val time = runCatching { java.time.LocalTime.parse(event.time) }.getOrNull()
+        val begin = (if (time != null) date.atTime(time) else date.atStartOfDay()).atZone(zone).toInstant().toEpochMilli()
+        val end = if (time != null) begin + 3_600_000 else date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        return CalendarEvent(
+            eventId = -(event.id.hashCode().toLong() and 0x7fffffff) - 1,
+            title = event.title,
+            begin = begin,
+            end = end,
+            allDay = time == null,
+            location = "",
+            calendarId = -1,
+            color = COLOR,
+            firstDay = date,
+            lastDay = date,
+            description = event.details,
+        )
+    }
+}

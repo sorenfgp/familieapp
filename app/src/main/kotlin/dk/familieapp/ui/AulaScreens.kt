@@ -78,7 +78,6 @@ private fun itemTime(item: AulaItem): String =
 @Composable
 fun AulaScreen(vm: AppViewModel, nav: NavController) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val me by vm.me.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val aula = vm.aula
@@ -102,37 +101,24 @@ fun AulaScreen(vm: AppViewModel, nav: NavController) {
         granted = repo.hasReadPermission()
     }
     LaunchedEffect(granted) { if (granted) calendars = repo.calendars() }
-    val familyCalendar = repo.findCalendar(settings?.calendarKey.orEmpty(), calendars)?.takeIf { it.canWrite }
 
+    /** Gemmer i familieappens egen kalender, ikke i Google. */
     fun addToCalendar(reminder: AulaReminder) {
-        val calendar = familyCalendar ?: return
-        if (!repo.hasWritePermission()) {
-            permissionLauncher.launch(calendarPermissionsForAula)
-            return
-        }
-        val date = runCatching { LocalDate.parse(reminder.date) }.getOrNull() ?: return
-        val start = runCatching { LocalTime.parse(reminder.time.padStart(5, '0')) }.getOrNull()
+        if (runCatching { LocalDate.parse(reminder.date) }.isFailure) return
         val source = snapshot.items.firstOrNull { it.id == reminder.sourceId }
-        val description = listOf(
-            reminder.details,
-            listOfNotNull("Fra Aula", source?.title).joinToString(": "),
-        ).filter { it.isNotBlank() }.joinToString("\n\n")
-        scope.launch {
-            val ok = repo.insertEvent(
-                calendarId = calendar.id,
-                title = listOf(reminder.title, reminder.child).filter { it.isNotBlank() }.joinToString(" · "),
-                location = "",
-                date = date,
-                start = start,
-                end = start?.plusHours(1),
-                description = description,
-                repeat = null,
-                endDate = date,
-            )
-            if (ok) aula.markHandled(reminder)
-            context.toast(if (ok) "Lagt i ${calendar.name}" else "Kunne ikke gemme i kalenderen")
-            vm.syncCalendar(force = true)
-        }
+        vm.saveAppEvent(
+            dk.familieapp.data.AppEvent(
+                date = reminder.date,
+                time = reminder.time.takeIf { runCatching { LocalTime.parse(it.padStart(5, '0')) }.isSuccess }
+                    ?.padStart(5, '0').orEmpty(),
+                title = reminder.title,
+                details = reminder.details,
+                child = reminder.child,
+                source = listOfNotNull("Aula", source?.title).joinToString(": "),
+            ),
+        )
+        aula.markHandled(reminder)
+        context.toast("Gemt i familieappens kalender")
     }
 
     val open = snapshot.reminders.filter { it.id !in snapshot.handled }
@@ -219,13 +205,6 @@ fun AulaScreen(vm: AppViewModel, nav: NavController) {
                                 Text("Hent først fra Aula.", fontSize = 13.sp, color = Muted)
                             }
                             aula.claudeError?.let { Text(it, fontSize = 14.sp, color = Warn) }
-                            if (familyCalendar == null && open.any { it.date.isNotBlank() }) {
-                                Text(
-                                    "For at lægge ting i familiekalenderen skal telefonen have familiekalenderen med skriveadgang.",
-                                    fontSize = 13.sp,
-                                    color = Muted,
-                                )
-                            }
                         }
                     }
                 }
@@ -244,7 +223,7 @@ fun AulaScreen(vm: AppViewModel, nav: NavController) {
                         ReminderCard(
                             reminder = reminder,
                             source = snapshot.items.firstOrNull { it.id == reminder.sourceId },
-                            canAdd = familyCalendar != null && reminder.date.isNotBlank(),
+                            canAdd = reminder.date.isNotBlank(),
                             onAdd = { addToCalendar(reminder) },
                             onHide = { aula.markHandled(reminder) },
                             onShowSource = { expanded = reminder.sourceId },
@@ -405,7 +384,7 @@ private fun ReminderCard(
                 )
             }
             Row {
-                if (canAdd) TextButton(onClick = onAdd) { Text("Læg i kalenderen", fontWeight = FontWeight.Bold) }
+                if (canAdd) TextButton(onClick = onAdd) { Text("Gem i kalenderen", fontWeight = FontWeight.Bold) }
                 TextButton(onClick = onHide) { Text(if (canAdd) "Skjul" else "Klaret") }
             }
         }

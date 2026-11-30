@@ -183,4 +183,17 @@ class AulaTest {
             Aula.mobileUserAgent(wv),
         )
     }
+
+    @Test
+    fun appEventsBecomeCalendarEvents() {
+        val zone = java.time.ZoneId.of("Europe/Copenhagen")
+        val allDay = dk.familieapp.data.AppCalendar.asEvent(dk.familieapp.data.AppEvent(id = "a", date = "2026-12-04", title = "Guf"), zone)!!
+        assertTrue(allDay.allDay)
+        assertTrue(allDay.isOn(LocalDate.of(2026, 12, 4)))
+        assertTrue(!allDay.isOn(LocalDate.of(2026, 12, 5)))
+        val timed = dk.familieapp.data.AppCalendar.asEvent(dk.familieapp.data.AppEvent(id = "b", date = "2026-12-04", time = "08:15", title = "Skovtur"), zone)!!
+        assertTrue(!timed.allDay)
+        assertEquals(LocalDateTime.of(2026, 12, 4, 8, 15).atZone(zone).toInstant().toEpochMilli(), timed.begin)
+        assertEquals(null, dk.familieapp.data.AppCalendar.asEvent(dk.familieapp.data.AppEvent(id = "c", date = ""), zone))
+    }
 }

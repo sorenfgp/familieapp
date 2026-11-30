@@ -17,6 +17,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import dk.familieapp.data.HomeCards
+import dk.familieapp.data.AppEvent
 import dk.familieapp.data.MitTog
 import dk.familieapp.data.TrainStatus
 import dk.familieapp.data.Weather
@@ -383,6 +384,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---- Familiekalender: kopi til enheder uden adgang til Google-kalenderen ----
+
+    /** Familieappens egen kalender (kun i appen, kun for forældre). */
+    val appEvents: StateFlow<List<AppEvent>> = observe(Cols.appEvents)
+
+    fun saveAppEvent(event: AppEvent) {
+        if (!isParent || event.title.isBlank() || event.date.isBlank()) return
+        put(
+            Cols.appEvents,
+            if (event.id.isBlank()) event.copy(id = newId(), createdBy = me.value?.id.orEmpty(), createdAt = now()) else event,
+        )
+    }
+
+    fun deleteAppEvent(event: AppEvent) {
+        if (!isParent) return
+        _store.value?.delete(Cols.appEvents, listOf(event.id))
+    }
 
     val calendarMirror: StateFlow<List<MirroredEvent>> = observe(Cols.calendarEvents)
     val calendarSync: StateFlow<CalendarSyncInfo?> = observe(Cols.calendarSync)

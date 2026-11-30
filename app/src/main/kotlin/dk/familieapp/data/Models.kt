@@ -170,6 +170,27 @@ data class MirroredEvent(
     val recurring: Boolean = false,
 )
 
+/**
+ * En aftale eller huskeseddel, der kun findes i familieappen og ikke lægges i Google Kalender.
+ * Fx en ting fra Aula-huskelisten. Vises kun for forældre.
+ */
+@Serializable
+data class AppEvent(
+    val id: String = "",
+    /** yyyy-MM-dd */
+    val date: String = "",
+    /** HH:mm eller tom for hele dagen. */
+    val time: String = "",
+    val title: String = "",
+    val details: String = "",
+    /** Barnets fornavn, hvis det gælder ét barn. */
+    val child: String = "",
+    /** Hvor den kommer fra, fx "Aula: Juleklip i 2.A". */
+    val source: String = "",
+    val createdBy: String = "",
+    val createdAt: Long = 0,
+)
+
 /** Brugerens valg af afdeling for en vare, fx "Kartoffelmel" → "Kolonial". id er varens navn med små bogstaver. */
 @Serializable
 data class CategoryOverride(
