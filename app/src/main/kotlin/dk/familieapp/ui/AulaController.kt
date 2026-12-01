@@ -122,9 +122,16 @@ class AulaController(context: Context, private val scope: CoroutineScope) {
 
     fun removeCalendar(key: String) = update { s -> s.copy(calendars = s.calendars.filter { it.key != key }) }
 
+    /** Om et skema vises på denne telefon. Slået til, indtil man slår det fra. */
     fun setCalendarOn(key: String, on: Boolean) = update { s ->
-        s.copy(calendars = s.calendars.map { if (it.key == key) it.copy(on = on) else it })
+        if (s.calendars.any { it.key == key }) {
+            s.copy(calendars = s.calendars.map { if (it.key == key) it.copy(on = on) else it })
+        } else {
+            s.copy(calendars = s.calendars + dk.familieapp.data.AulaCalendarChoice(key, "", on))
+        }
     }
+
+    fun isOn(key: String): Boolean = snapshot.calendars.firstOrNull { it.key == key }?.on ?: true
 
     /** Henter fra Aula, hvis det er mere end [hours] timer siden. */
     fun fetchIfOld(hours: Long = 6) {

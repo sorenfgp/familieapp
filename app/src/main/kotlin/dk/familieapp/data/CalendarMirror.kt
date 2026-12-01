@@ -46,9 +46,15 @@ object CalendarMirror {
      * dem. Hver kopi opdateres kun af en telefon, der selv har kalenderen.
      * Returnerer true, hvis mindst én blev opdateret.
      */
-    suspend fun sync(context: Context, store: FamilyStore, key: String, aulaKey: String = ""): Boolean {
+    suspend fun sync(
+        context: Context,
+        store: FamilyStore,
+        key: String,
+        aulaKey: String = "",
+        scheduleKeys: List<String> = emptyList(),
+    ): Boolean {
         val repo = DeviceCalendarRepo(context)
-        if (!repo.hasReadPermission() || (key.isBlank() && aulaKey.isBlank())) return false
+        if (!repo.hasReadPermission() || (key.isBlank() && aulaKey.isBlank() && scheduleKeys.isEmpty())) return false
         val calendars = repo.calendars()
         val today = LocalDate.now()
         var updated = false
@@ -72,6 +78,13 @@ object CalendarMirror {
         val aula = aulaKey.takeIf { it.isNotBlank() }?.let { repo.findCalendar(it, calendars) }
         if (aula != null && aula.key != calendar?.key) {
             store.replaceAll(Cols.aulaReminderEvents, copies(repo.events(today.minusDays(PAST_DAYS), today.plusDays(FUTURE_DAYS), aula.id)))
+            updated = true
+        }
+        // Børnenes skemaer: kun 6 uger frem, da der er mange timer. Kun ændringer skrives.
+        for (scheduleKey in scheduleKeys) {
+            val schedule = repo.findCalendar(scheduleKey, calendars) ?: continue
+            if (schedule.key == calendar?.key || schedule.key == aula?.key) continue
+            store.replaceAll(Cols.aulaSchedule(scheduleKey), copies(repo.events(today.minusDays(PAST_DAYS), today.plusDays(42), schedule.id)))
             updated = true
         }
         return updated
@@ -190,7 +203,10 @@ class CalendarSyncWorker(context: Context, params: WorkerParameters) : Coroutine
         return runCatching {
             val store = FirestoreStore(household)
             val settings = store.observe(Cols.settings).first().firstOrNull { it.id == "main" }
-            CalendarMirror.sync(app, store, settings?.calendarKey.orEmpty(), settings?.aulaReminderKey.orEmpty())
+            CalendarMirror.sync(
+                app, store, settings?.calendarKey.orEmpty(), settings?.aulaReminderKey.orEmpty(),
+                settings?.aulaScheduleKeys.orEmpty(),
+            )
             Result.success()
         }.getOrElse { Result.retry() }
     }

@@ -126,11 +126,16 @@ fun CalendarScreen(vm: AppViewModel, nav: androidx.navigation.NavController) {
     var choosing by remember { mutableStateOf(false) }
     var creating by remember { mutableStateOf(false) }
     var openEvent by remember { mutableStateOf<CalendarEvent?>(null) }
-    // Børnenes skemaer fra Aula: op til to kalendere, kun forældre, kun på denne telefon.
+    // Børnenes skemaer fra Aula: op til to kalendere, valgt for hele familien, vist for forældre.
+    // Har telefonen ikke selv kalenderen, vises en kopi fra en anden forælders telefon.
     val aula = vm.aula
-    val schedules = if (isParent) aula.snapshot.calendars else emptyList()
+    LaunchedEffect(settings, isParent) { vm.migrateAulaSchedules() }
+    val schedules = if (isParent) vm.aulaSchedules(settings) else emptyList()
     val shownSchedules = schedules.filter { it.on }
-    var scheduleEvents by remember { mutableStateOf(emptyMap<String, List<CalendarEvent>>()) }
+    var scheduleLocal by remember { mutableStateOf(emptyMap<String, List<CalendarEvent>>()) }
+    val scheduleMirrors = shownSchedules.associate { choice ->
+        choice.key to vm.aulaScheduleMirror(choice.key).collectAsStateWithLifecycle().value
+    }
     var aulaChoosing by remember { mutableStateOf(false) }
     var openAula by remember { mutableStateOf<CalendarEvent?>(null) }
     // Aula-huskelistens Google-kalender: alle ser den. Telefoner uden kalenderen læser en kopi.
@@ -170,15 +175,16 @@ fun CalendarScreen(vm: AppViewModel, nav: androidx.navigation.NavController) {
         } else {
             familyCalendar = null
         }
-        scheduleEvents = if (granted) {
-            shownSchedules.associate { choice ->
-                choice.key to repo.findCalendar(choice.key, allCalendars)
+        scheduleLocal = if (granted) {
+            shownSchedules.mapNotNull { choice ->
+                repo.findCalendar(choice.key, allCalendars)
                     ?.takeIf { it.key != familyKey }
-                    ?.let { repo.events(rangeStart, rangeEnd, it.id) }.orEmpty()
-            }
+                    ?.let { choice.key to repo.events(rangeStart, rangeEnd, it.id) }
+            }.toMap()
         } else {
             emptyMap()
         }
+        if (isParent && shownSchedules.isNotEmpty()) vm.syncCalendar()
         reminderLocal = if (granted && reminderKey.isNotBlank()) repo.findCalendar(reminderKey, allCalendars) else null
         reminderLocalEvents = reminderLocal?.let { repo.events(rangeStart, rangeEnd, it.id) }.orEmpty()
         loaded = true
@@ -244,6 +250,10 @@ fun CalendarScreen(vm: AppViewModel, nav: androidx.navigation.NavController) {
 
     val monthName = Dates.months[selected.monthValue - 1].replaceFirstChar { it.uppercase() }
     val dayEvents = events.filter { it.isOn(selected) }
+    val scheduleEvents = shownSchedules.associate { choice ->
+        choice.key to (scheduleLocal[choice.key]
+            ?: CalendarMirror.eventsBetween(scheduleMirrors[choice.key].orEmpty(), rangeStart, rangeEnd, zone))
+    }
     val shownAula = shownSchedules.flatMap { scheduleEvents[it.key].orEmpty() }
     val reminderEvents = when {
         reminderKey.isBlank() -> emptyList()
@@ -528,13 +538,13 @@ fun CalendarScreen(vm: AppViewModel, nav: androidx.navigation.NavController) {
 
     if (aulaChoosing) {
         CalendarChooser(
-            calendars = allCalendars.filter { c -> schedules.none { it.key == c.key } },
+            calendars = allCalendars.filter { c -> schedules.none { it.key == c.key } && c.key != familyKey },
             currentKey = "",
             title = "Skemakalender fra Aula",
             intro = "Vælg den kalender, du har abonneret på fra Aula i Google Kalender. Den vises kun på denne telefon. " +
                 "Se hvordan under Aula-beskeder.",
             onPick = { calendar ->
-                aula.addCalendar(calendar.key, calendar.name)
+                vm.addAulaSchedule(calendar.key, calendar.name)
                 aulaChoosing = false
             },
             onDismiss = { aulaChoosing = false },

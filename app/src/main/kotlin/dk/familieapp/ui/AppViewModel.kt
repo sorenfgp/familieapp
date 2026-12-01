@@ -198,6 +198,41 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setFamilyCalendar(key: String, name: String) = saveSettings { it.copy(calendarKey = key, calendarName = name) }
 
+    /**
+     * Børnenes skemakalendere. Valget gælder hele familien; om et skema vises, vælges på hver telefon.
+     */
+    fun aulaSchedules(s: FamilySettings?): List<dk.familieapp.data.AulaCalendarChoice> {
+        val keys = s?.aulaScheduleKeys.orEmpty()
+        val names = s?.aulaScheduleNames.orEmpty()
+        return keys.mapIndexed { i, key -> dk.familieapp.data.AulaCalendarChoice(key, names.getOrElse(i) { key }, aula.isOn(key)) }
+    }
+
+    fun addAulaSchedule(key: String, name: String) = saveSettings { s ->
+        val pairs = (s.aulaScheduleKeys.zip(s.aulaScheduleNames).filter { it.first != key } + (key to name))
+            .takeLast(dk.familieapp.data.AulaToCalendar.MAX_SCHEDULES)
+        s.copy(aulaScheduleKeys = pairs.map { it.first }, aulaScheduleNames = pairs.map { it.second })
+    }.also { aula.setCalendarOn(key, true); syncCalendar(force = true) }
+
+    fun removeAulaSchedule(key: String) = saveSettings { s ->
+        val pairs = s.aulaScheduleKeys.zip(s.aulaScheduleNames).filter { it.first != key }
+        s.copy(aulaScheduleKeys = pairs.map { it.first }, aulaScheduleNames = pairs.map { it.second })
+    }
+
+    /** Skemaer valgt på denne telefon før 0.41 bliver til familiens valg. */
+    fun migrateAulaSchedules() {
+        val s = settings.value ?: return
+        if (!isParent || s.aulaScheduleKeys.isNotEmpty()) return
+        val local = aula.snapshot.calendars.filter { it.name.isNotBlank() }
+        if (local.isEmpty()) return
+        saveSettings { it.copy(aulaScheduleKeys = local.map { c -> c.key }, aulaScheduleNames = local.map { c -> c.name }) }
+    }
+
+    private val scheduleMirrors = mutableMapOf<String, StateFlow<List<MirroredEvent>>>()
+
+    /** Kopien af et skema fra en anden forælders telefon. */
+    fun aulaScheduleMirror(key: String): StateFlow<List<MirroredEvent>> =
+        scheduleMirrors.getOrPut(key) { observe(dk.familieapp.data.Cols.aulaSchedule(key)) }
+
     /** Google-kalenderen til Aula-huskelisten. Gælder hele familien. */
     fun setAulaReminderCalendar(key: String, name: String) = saveSettings { it.copy(aulaReminderKey = key, aulaReminderName = name) }
 
@@ -446,14 +481,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun syncCalendar(force: Boolean = false) {
         val key = settings.value?.calendarKey.orEmpty()
         val aulaKey = settings.value?.aulaReminderKey.orEmpty()
+        val scheduleKeys = settings.value?.aulaScheduleKeys.orEmpty()
         val store = _store.value ?: return
-        if ((key.isBlank() && aulaKey.isBlank()) || !session.firebaseEnabled) return
+        if ((key.isBlank() && aulaKey.isBlank() && scheduleKeys.isEmpty()) || !session.firebaseEnabled) return
         if (!force && now() - lastMirrorSync < 10 * 60 * 1000L) return
         lastMirrorSync = now()
         val app = getApplication<Application>()
         viewModelScope.launch {
             runCatching {
-                if (CalendarMirror.sync(app, store, key, aulaKey)) CalendarMirror.schedule(app)
+                if (CalendarMirror.sync(app, store, key, aulaKey, scheduleKeys)) CalendarMirror.schedule(app)
             }
         }
     }

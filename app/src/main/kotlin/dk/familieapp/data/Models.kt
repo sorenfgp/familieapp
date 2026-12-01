@@ -120,6 +120,9 @@ data class FamilySettings(
     /** Google-kalenderen til Aula-huskelisten. Der lægges kun ting i den fra Aula-importen. */
     val aulaReminderKey: String = "",
     val aulaReminderName: String = "",
+    /** Børnenes skemakalendere fra Aula (Google-id og navn). Gælder hele familien. */
+    val aulaScheduleKeys: List<String> = emptyList(),
+    val aulaScheduleNames: List<String> = emptyList(),
 )
 
 /** Et barns ugeplan fra Aula for én uge. Gemmes kun i appens data, ikke i en kalender. */

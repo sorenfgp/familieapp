@@ -30,6 +30,12 @@ object Cols {
     val weekplans = Col("weekplans", Weekplan::class.java, Weekplan.serializer(), { it.id }, { w, id -> w.copy(id = id) })
     /** Kopi af Aula-huskelistens Google-kalender til enheder uden adgang til den. */
     val aulaReminderEvents = Col("aulaReminderEvents", MirroredEvent::class.java, MirroredEvent.serializer(), { it.id }, { e, id -> e.copy(id = id) })
+    /** Kopi af ét barns skemakalender. Én samling pr. kalender, så hver telefon kun opdaterer sine egne. */
+    fun aulaSchedule(key: String) = Col(
+        "aulaSchedule-" + java.security.MessageDigest.getInstance("SHA-1").digest(key.toByteArray())
+            .joinToString("") { "%02x".format(it) }.take(16),
+        MirroredEvent::class.java, MirroredEvent.serializer(), { it.id }, { e, id -> e.copy(id = id) },
+    )
     val calendarSync = Col("calendarSync", CalendarSyncInfo::class.java, CalendarSyncInfo.serializer(), { it.id }, { s, id -> s.copy(id = id) })
 }
 

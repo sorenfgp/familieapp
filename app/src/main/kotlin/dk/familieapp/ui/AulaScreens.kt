@@ -105,10 +105,20 @@ fun AulaScreen(vm: AppViewModel, nav: NavController) {
     }
     LaunchedEffect(granted) { if (granted) calendars = repo.calendars() }
 
+    // Børnenes skemaer: valgt for hele familien. Om de vises, vælges på hver telefon.
+    LaunchedEffect(settings) { vm.migrateAulaSchedules() }
+    val schedules = vm.aulaSchedules(settings)
+    val scheduleMirrorCounts = schedules.associate { choice ->
+        val today = LocalDate.now()
+        choice.key to vm.aulaScheduleMirror(choice.key).collectAsStateWithLifecycle().value.count { e ->
+            val day = java.time.Instant.ofEpochMilli(e.begin).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+            !day.isBefore(today) && !day.isAfter(today.plusDays(14))
+        }
+    }
     // Hvad telefonen faktisk har for hver skemakalender: antal aftaler de næste 14 dage.
     var scheduleCounts by remember { mutableStateOf(emptyMap<String, Int>()) }
-    LaunchedEffect(calendars, snapshot.calendars) {
-        scheduleCounts = snapshot.calendars.mapNotNull { choice ->
+    LaunchedEffect(calendars, schedules) {
+        scheduleCounts = schedules.mapNotNull { choice ->
             val calendar = repo.findCalendar(choice.key, calendars) ?: return@mapNotNull null
             choice.key to repo.events(LocalDate.now(), LocalDate.now().plusDays(14), calendar.id).size
         }.toMap()
@@ -409,25 +419,28 @@ fun AulaScreen(vm: AppViewModel, nav: NavController) {
             item {
                 WhiteCard {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (snapshot.calendars.isEmpty()) {
+                        if (schedules.isEmpty()) {
                             Text(
                                 "I Aula: gå til Kalender → Synkronisering, giv samtykke og kopiér linket. " +
                                     "I Google Kalender på computeren: Andre kalendere → + → Fra webadresse, og indsæt linket. " +
                                     "Slå derefter kalenderen til under synkronisering i Google Kalender-appen på telefonen. " +
-                                    "Der kan vælges op til ${AulaToCalendar.MAX_SCHEDULES}, fx én pr. barn.",
+                                    "Der kan vælges op til ${AulaToCalendar.MAX_SCHEDULES}, fx én pr. barn. Valget gælder begge forældre.",
                                 fontSize = 14.sp,
                                 lineHeight = 19.sp,
                             )
                         }
-                        snapshot.calendars.forEach { cal ->
+                        schedules.forEach { cal ->
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text(cal.name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                                     val device = repo.findCalendar(cal.key, calendars)
                                     val count = scheduleCounts[cal.key]
+                                    val mirrored = scheduleMirrorCounts[cal.key] ?: 0
                                     val (status, problem) = when {
+                                        (!granted || device == null) && mirrored > 0 ->
+                                            "Vises fra en kopi fra en anden forælders telefon · $mirrored aftaler de næste 14 dage" to false
                                         !granted -> "Appen har ikke adgang til telefonens kalender" to true
-                                        device == null -> "Findes ikke på telefonen. Slå den til under synkronisering i Google Kalender-appen, eller vælg den igen." to true
+                                        device == null -> "Findes ikke på denne telefon, og der er ingen kopi endnu. Slå den til under synkronisering i Google Kalender-appen." to true
                                         !device.synced -> "Synkroniseres ikke til telefonen. Slå synkronisering til i Google Kalender-appen." to true
                                         count == 0 -> "Ingen aftaler de næste 14 dage på telefonen. Google kan være op til et døgn om at hente nyt fra Aula." to true
                                         count == null -> "Tjekker …" to false
@@ -435,15 +448,15 @@ fun AulaScreen(vm: AppViewModel, nav: NavController) {
                                     }
                                     Text(status, fontSize = 13.sp, lineHeight = 17.sp, color = if (problem) Warn else Muted)
                                 }
-                                TextButton(onClick = { aula.removeCalendar(cal.key) }) { Text("Fjern") }
+                                TextButton(onClick = { vm.removeAulaSchedule(cal.key) }) { Text("Fjern") }
                                 Switch(checked = cal.on, onCheckedChange = { aula.setCalendarOn(cal.key, it) })
                             }
                         }
-                        if (snapshot.calendars.size < AulaToCalendar.MAX_SCHEDULES) {
+                        if (schedules.size < AulaToCalendar.MAX_SCHEDULES) {
                             OutlinedButton(onClick = {
                                 if (!granted) permissionLauncher.launch(calendarPermissionsForAula) else choosing = "schedule"
                             }) {
-                                Text(if (snapshot.calendars.isEmpty()) "Vælg skemakalender" else "Tilføj en skemakalender mere")
+                                Text(if (schedules.isEmpty()) "Vælg skemakalender" else "Tilføj en skemakalender mere")
                             }
                         }
                     }
@@ -469,12 +482,12 @@ fun AulaScreen(vm: AppViewModel, nav: NavController) {
 
     when (choosing) {
         "schedule" -> CalendarChooser(
-            calendars = calendars.filter { c -> snapshot.calendars.none { it.key == c.key } && c.key != settings?.calendarKey },
+            calendars = calendars.filter { c -> schedules.none { it.key == c.key } && c.key != settings?.calendarKey },
             currentKey = "",
             title = "Skemakalender fra Aula",
-            intro = "Vælg en kalender, du har abonneret på fra Aula i Google Kalender. Den vises for sig på hver dag og kun på denne telefon.",
+            intro = "Vælg en kalender, du har abonneret på fra Aula i Google Kalender. Valget gælder begge forældre. Den vises for sig på hver dag.",
             onPick = { calendar ->
-                aula.addCalendar(calendar.key, calendar.name)
+                vm.addAulaSchedule(calendar.key, calendar.name)
                 choosing = null
             },
             onDismiss = { choosing = null },
