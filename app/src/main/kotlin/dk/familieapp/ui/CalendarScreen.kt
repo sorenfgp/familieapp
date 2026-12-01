@@ -27,9 +27,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.CalendarViewMonth
 import androidx.compose.material.icons.filled.CalendarViewWeek
-import androidx.compose.material.icons.filled.Today
 import androidx.compose.material.icons.outlined.MenuBook
-import androidx.compose.material.icons.outlined.Restaurant
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.School
@@ -92,7 +90,6 @@ fun CalendarScreen(vm: AppViewModel, nav: androidx.navigation.NavController) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val repo = remember { DeviceCalendarRepo(context.applicationContext) }
-    val meals by vm.meals.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val me by vm.me.collectAsStateWithLifecycle()
     val mirror by vm.calendarMirror.collectAsStateWithLifecycle()
@@ -148,7 +145,6 @@ fun CalendarScreen(vm: AppViewModel, nav: androidx.navigation.NavController) {
     val viewPrefs = remember { CalendarViewPrefs(context) }
     var showFamily by remember { mutableStateOf(viewPrefs.get("family")) }
     var showReminders by remember { mutableStateOf(viewPrefs.get("reminders")) }
-    var showMeals by remember { mutableStateOf(viewPrefs.get("meals")) }
     var panelOpen by remember { mutableStateOf(false) }
     var expandedSchedules by remember { mutableStateOf(emptySet<String>()) }
     var openWeekplan by remember { mutableStateOf<dk.familieapp.data.Weekplan?>(null) }
@@ -260,7 +256,6 @@ fun CalendarScreen(vm: AppViewModel, nav: androidx.navigation.NavController) {
     val awayFromToday = if (monthView) monthStart != today.withDayOfMonth(1) else weekStart != Dates.weekStart(today)
     val shownApp = appEvents.mapNotNull { AppCalendar.asEvent(it, zone) }
     val dayApp = appEvents.filter { it.date == selected.toString() }.sortedBy { it.time }
-    val dayMeals = meals.onDate(selectedIso)
 
     // Dagens punkter i én liste efter tidspunkt. Kilden ses på farvestregen og et lille ikon.
     val entries = buildList {
@@ -343,18 +338,6 @@ fun CalendarScreen(vm: AppViewModel, nav: androidx.navigation.NavController) {
                 )
             })
         }
-        // Aftensmaden står ved spisetid.
-        if (showMeals) dayMeals.forEach { meal ->
-            add(Entry("meal-${meal.id}", 17 * 60 + 30) {
-                AgendaRow(
-                    color = Yellow,
-                    title = meal.title,
-                    detail = if (meal.cook.isBlank()) "Aftensmad" else "Aftensmad · ${meal.cook} laver mad",
-                    onClick = null,
-                    icon = Icons.Outlined.Restaurant,
-                )
-            })
-        }
     }.sortedBy { it.sort }
 
     val dots = buildList {
@@ -373,11 +356,6 @@ fun CalendarScreen(vm: AppViewModel, nav: androidx.navigation.NavController) {
                 else "$monthName ${selected.year} · uge ${Dates.weekNumber(weekStart)}",
                 "Kalender",
             ) {
-                if (awayFromToday || selected != today) {
-                    IconButton(onClick = { selectedIso = today.toString() }, modifier = Modifier.size(40.dp)) {
-                        Icon(Icons.Filled.Today, contentDescription = "Gå til i dag")
-                    }
-                }
                 IconButton(onClick = { monthView = !monthView }, modifier = Modifier.size(40.dp)) {
                     Icon(
                         if (monthView) Icons.Filled.CalendarViewWeek else Icons.Filled.CalendarViewMonth,
@@ -454,7 +432,17 @@ fun CalendarScreen(vm: AppViewModel, nav: androidx.navigation.NavController) {
                     }
                 }
                 item(key = "day") {
-                    SectionLabel((if (selected == today) "I dag · " else "") + Dates.long(selected))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) {
+                            SectionLabel((if (selected == today) "I dag · " else "") + Dates.long(selected))
+                        }
+                        // Tilbage til i dag, når man har bladret væk.
+                        if (awayFromToday || selected != today) {
+                            TextButton(onClick = { selectedIso = today.toString() }) {
+                                Text("Gå til i dag", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
                 }
                 items(entries, key = { it.key }) { it.content() }
                 if ((local != null || readsCopy) && entries.isEmpty()) {
@@ -588,12 +576,6 @@ fun CalendarScreen(vm: AppViewModel, nav: androidx.navigation.NavController) {
                         onChange = { aula.setCalendarOn(choice.key, it) },
                     )
                 }
-                ToggleRow(
-                    title = "Madplan",
-                    detail = "Aftensmaden ved spisetid",
-                    checked = showMeals,
-                    onChange = { showMeals = it; viewPrefs.set("meals", it) },
-                )
                 if (isParent) {
                     HorizontalDivider(Modifier.padding(vertical = 8.dp))
                     if (familyKey.isNotBlank()) {
