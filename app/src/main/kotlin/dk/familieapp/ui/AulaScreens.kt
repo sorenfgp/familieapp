@@ -105,6 +105,15 @@ fun AulaScreen(vm: AppViewModel, nav: NavController) {
     }
     LaunchedEffect(granted) { if (granted) calendars = repo.calendars() }
 
+    // Hvad telefonen faktisk har for hver skemakalender: antal aftaler de næste 14 dage.
+    var scheduleCounts by remember { mutableStateOf(emptyMap<String, Int>()) }
+    LaunchedEffect(calendars, snapshot.calendars) {
+        scheduleCounts = snapshot.calendars.mapNotNull { choice ->
+            val calendar = repo.findCalendar(choice.key, calendars) ?: return@mapNotNull null
+            choice.key to repo.events(LocalDate.now(), LocalDate.now().plusDays(14), calendar.id).size
+        }.toMap()
+    }
+
     // Huskelistens Google-kalender. Fælles for familien, valgt af en forælder.
     val reminderKey = settings?.aulaReminderKey.orEmpty()
     val reminderName = settings?.aulaReminderName.orEmpty()
@@ -414,7 +423,17 @@ fun AulaScreen(vm: AppViewModel, nav: NavController) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text(cal.name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                                    Text(if (cal.on) "Vises i kalenderen" else "Skjult i kalenderen", fontSize = 13.sp, color = Muted)
+                                    val device = repo.findCalendar(cal.key, calendars)
+                                    val count = scheduleCounts[cal.key]
+                                    val (status, problem) = when {
+                                        !granted -> "Appen har ikke adgang til telefonens kalender" to true
+                                        device == null -> "Findes ikke på telefonen. Slå den til under synkronisering i Google Kalender-appen, eller vælg den igen." to true
+                                        !device.synced -> "Synkroniseres ikke til telefonen. Slå synkronisering til i Google Kalender-appen." to true
+                                        count == 0 -> "Ingen aftaler de næste 14 dage på telefonen. Google kan være op til et døgn om at hente nyt fra Aula." to true
+                                        count == null -> "Tjekker …" to false
+                                        else -> "$count aftaler de næste 14 dage" + if (cal.on) "" else " · skjult i kalenderen" to false
+                                    }
+                                    Text(status, fontSize = 13.sp, lineHeight = 17.sp, color = if (problem) Warn else Muted)
                                 }
                                 TextButton(onClick = { aula.removeCalendar(cal.key) }) { Text("Fjern") }
                                 Switch(checked = cal.on, onCheckedChange = { aula.setCalendarOn(cal.key, it) })
@@ -450,7 +469,7 @@ fun AulaScreen(vm: AppViewModel, nav: NavController) {
 
     when (choosing) {
         "schedule" -> CalendarChooser(
-            calendars = calendars.filter { c -> snapshot.calendars.none { it.key == c.key } },
+            calendars = calendars.filter { c -> snapshot.calendars.none { it.key == c.key } && c.key != settings?.calendarKey },
             currentKey = "",
             title = "Skemakalender fra Aula",
             intro = "Vælg en kalender, du har abonneret på fra Aula i Google Kalender. Den vises for sig på hver dag og kun på denne telefon.",

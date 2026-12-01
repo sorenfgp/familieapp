@@ -283,4 +283,24 @@ class AulaTest {
         assertEquals("", dk.familieapp.data.CalendarMath.daySummary(lessons, day.plusDays(1), zone))
         assertEquals(8 * 60, dk.familieapp.data.CalendarMath.minutesOn(lessons[1], day, zone))
     }
+
+    @Test
+    fun calendarsWithSameIdButDifferentNamesStaySeparate() {
+        fun cal(id: Long, key: String, name: String, account: String = "a@gmail.com", write: Boolean = false, synced: Boolean = true) =
+            dk.familieapp.data.DeviceCalendar(id, key, name, account, 0, write, synced = synced)
+        val list = dk.familieapp.data.CalendarKeys.disambiguate(
+            listOf(
+                cal(1, "aula@import", "Ida skema"),
+                cal(2, "aula@import", "Noah skema"),
+                cal(3, "fam@group", "Familien", write = true),
+                cal(4, "fam@group", "Familien", account = "b@gmail.com", write = false),
+            ),
+        )
+        assertEquals(listOf("aula@import|Ida skema", "aula@import|Noah skema", "fam@group", "fam@group"), list.map { it.key })
+        assertEquals(2L, dk.familieapp.data.CalendarKeys.find("aula@import|Noah skema", list)!!.id)
+        // En gammel nøgle uden navn finder stadig en af dem.
+        assertEquals(1L, dk.familieapp.data.CalendarKeys.find("aula@import", list)!!.id)
+        // Samme kalender via to konti: den med skriveadgang vælges.
+        assertEquals(3L, dk.familieapp.data.CalendarKeys.find("fam@group", list)!!.id)
+    }
 }

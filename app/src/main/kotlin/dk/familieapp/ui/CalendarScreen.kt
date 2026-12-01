@@ -1042,7 +1042,12 @@ internal fun CalendarChooser(
                                 Column(Modifier.weight(1f)) {
                                     Text(calendar.name, fontWeight = FontWeight.SemiBold)
                                     Text(
-                                        if (calendar.canWrite) calendar.account else "${calendar.account} · kun læseadgang",
+                                        listOfNotNull(
+                                            calendar.account,
+                                            "kun læseadgang".takeIf { !calendar.canWrite },
+                                            "skjult i Google Kalender".takeIf { !calendar.visible },
+                                            "synkroniseres ikke til telefonen".takeIf { !calendar.synced },
+                                        ).joinToString(" · "),
                                         fontSize = 13.sp,
                                         color = Muted,
                                     )

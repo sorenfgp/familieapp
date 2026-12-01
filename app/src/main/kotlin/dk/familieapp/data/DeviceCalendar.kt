@@ -31,6 +31,10 @@ data class DeviceCalendar(
     val account: String,
     val color: Int,
     val canWrite: Boolean,
+    /** Slået til i Google Kalender-appen på telefonen. */
+    val visible: Boolean = true,
+    /** Telefonen henter aftalerne (synkronisering slået til). */
+    val synced: Boolean = true,
 )
 
 data class CalendarEvent(
@@ -130,6 +134,7 @@ class DeviceCalendarRepo(private val context: Context) {
                         Calendars.CALENDAR_COLOR,
                         Calendars.CALENDAR_ACCESS_LEVEL,
                         Calendars.VISIBLE,
+                        Calendars.SYNC_EVENTS,
                     ),
                     null,
                     null,
@@ -139,7 +144,8 @@ class DeviceCalendarRepo(private val context: Context) {
                         val name = cursor.getString(1) ?: ""
                         val owner = cursor.getString(2) ?: ""
                         val key = name.ifBlank { owner }
-                        if (key.isNotBlank() && cursor.getInt(7) == 1) {
+                        // Skjulte kalendere tages også med, så de kan vælges og vises med en forklaring.
+                        if (key.isNotBlank()) {
                             result += DeviceCalendar(
                                 id = cursor.getLong(0),
                                 key = key,
@@ -147,21 +153,19 @@ class DeviceCalendarRepo(private val context: Context) {
                                 account = cursor.getString(4) ?: "",
                                 color = cursor.getInt(5),
                                 canWrite = cursor.getInt(6) >= Calendars.CAL_ACCESS_CONTRIBUTOR,
+                                visible = cursor.getInt(7) == 1,
+                                synced = cursor.getInt(8) == 1,
                             )
                         }
                     }
                 }
             }
         }
-        result.sortedBy { it.name.lowercase() }
+        CalendarKeys.disambiguate(result).sortedBy { it.name.lowercase() }
     }
 
     /** Familiekalenderen på denne telefon. Har telefonen den via flere konti, foretrækkes en med skriveadgang. */
-    fun findCalendar(key: String, calendars: List<DeviceCalendar>): DeviceCalendar? {
-        if (key.isBlank()) return null
-        val matches = calendars.filter { it.key == key }
-        return matches.firstOrNull { it.canWrite } ?: matches.firstOrNull()
-    }
+    fun findCalendar(key: String, calendars: List<DeviceCalendar>): DeviceCalendar? = CalendarKeys.find(key, calendars)
 
     /** Aftaler i kalenderen [calendarId], der ligger på mindst én dag fra [from] til og med [to]. */
     suspend fun events(from: LocalDate, to: LocalDate, calendarId: Long): List<CalendarEvent> =
@@ -453,5 +457,29 @@ object AppCalendar {
             lastDay = date,
             description = event.details,
         )
+    }
+}
+
+/**
+ * Nøgler til kalendere. Normalt er nøglen kalenderens Google-id, som er ens på alle telefoner.
+ * Har to forskellige kalendere samme id (det kan ske for abonnerede kalendere, fx fra Aula),
+ * får de navnet med i nøglen, så de kan skelnes.
+ */
+object CalendarKeys {
+    fun disambiguate(calendars: List<DeviceCalendar>): List<DeviceCalendar> {
+        val clashes = calendars.groupBy { it.key }.filterValues { list -> list.map { it.name }.distinct().size > 1 }.keys
+        return calendars.map { if (it.key in clashes) it.copy(key = "${it.key}|${it.name}") else it }
+    }
+
+    /**
+     * Kalenderen med [key]. Har telefonen den via flere konti, foretrækkes en med skriveadgang
+     * og derefter en, der synkroniseres. En ældre nøgle uden navn finder den første med samme id.
+     */
+    fun find(key: String, calendars: List<DeviceCalendar>): DeviceCalendar? {
+        if (key.isBlank()) return null
+        val matches = calendars.filter { it.key == key }
+            .ifEmpty { if ('|' in key) emptyList() else calendars.filter { it.key.substringBefore('|') == key } }
+        return matches.firstOrNull { it.canWrite && it.synced } ?: matches.firstOrNull { it.canWrite }
+            ?: matches.firstOrNull { it.synced } ?: matches.firstOrNull()
     }
 }
