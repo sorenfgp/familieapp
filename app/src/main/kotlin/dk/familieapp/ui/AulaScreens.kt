@@ -431,7 +431,7 @@ fun AulaScreen(vm: AppViewModel, nav: NavController) {
                                         !device.synced -> "Synkroniseres ikke til telefonen. Slå synkronisering til i Google Kalender-appen." to true
                                         count == 0 -> "Ingen aftaler de næste 14 dage på telefonen. Google kan være op til et døgn om at hente nyt fra Aula." to true
                                         count == null -> "Tjekker …" to false
-                                        else -> "$count aftaler de næste 14 dage" + if (cal.on) "" else " · skjult i kalenderen" to false
+                                        else -> ("$count aftaler de næste 14 dage" + (if (cal.on) "" else " · skjult i kalenderen")) to false
                                     }
                                     Text(status, fontSize = 13.sp, lineHeight = 17.sp, color = if (problem) Warn else Muted)
                                 }
