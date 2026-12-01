@@ -267,4 +267,20 @@ class AulaTest {
         assertEquals("", migrated.calendarKey)
         assertEquals(migrated, migrated.migrated())
     }
+
+    @Test
+    fun summarizesScheduleOnOneLine() {
+        val zone = java.time.ZoneId.of("Europe/Copenhagen")
+        val day = LocalDate.of(2026, 12, 2)
+        fun lesson(h: Int, m: Int, len: Long) = day.atTime(h, m).atZone(zone).toInstant().toEpochMilli().let { b ->
+            dk.familieapp.data.CalendarEvent(
+                eventId = b, title = "Time", begin = b, end = b + len * 60_000, allDay = false, location = "", calendarId = 1, color = 0,
+                firstDay = day, lastDay = day,
+            )
+        }
+        val lessons = listOf(lesson(10, 0, 45), lesson(8, 0, 45), lesson(13, 15, 45))
+        assertEquals("08.00–14.00 · 3 timer", dk.familieapp.data.CalendarMath.daySummary(lessons, day, zone))
+        assertEquals("", dk.familieapp.data.CalendarMath.daySummary(lessons, day.plusDays(1), zone))
+        assertEquals(8 * 60, dk.familieapp.data.CalendarMath.minutesOn(lessons[1], day, zone))
+    }
 }

@@ -22,6 +22,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.CalendarViewMonth
+import androidx.compose.material.icons.filled.CalendarViewWeek
+import androidx.compose.material.icons.filled.Today
+import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.outlined.Restaurant
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
@@ -60,6 +71,9 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
+
+/** Et punkt på dagens liste. [sort] er minutter efter midnat, -1 for heldags. */
+private class Entry(val key: String, val sort: Int, val content: @Composable () -> Unit)
 
 private val calendarPermissions = arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR)
 
@@ -130,6 +144,14 @@ fun CalendarScreen(vm: AppViewModel, nav: androidx.navigation.NavController) {
     var openReminder by remember { mutableStateOf<CalendarEvent?>(null) }
     // Ugeplaner fra Aula (gemt i appens data).
     val weekplans by vm.weekplans.collectAsStateWithLifecycle()
+    // Hvad der vises, vælges i panelet bag knappen øverst. Huskes på telefonen.
+    val viewPrefs = remember { CalendarViewPrefs(context) }
+    var showFamily by remember { mutableStateOf(viewPrefs.get("family")) }
+    var showReminders by remember { mutableStateOf(viewPrefs.get("reminders")) }
+    var showMeals by remember { mutableStateOf(viewPrefs.get("meals")) }
+    var panelOpen by remember { mutableStateOf(false) }
+    var expandedSchedules by remember { mutableStateOf(emptySet<String>()) }
+    var openWeekplan by remember { mutableStateOf<dk.familieapp.data.Weekplan?>(null) }
     // Hent nyt fra Aula i baggrunden, hvis det er længe siden.
     LaunchedEffect(isParent) { if (isParent) aula.fetchIfOld() }
     // Familieappens egen kalender: kun i appen, ikke i Google. Hele familien ser den, kun forældre kan slette.
@@ -240,6 +262,110 @@ fun CalendarScreen(vm: AppViewModel, nav: androidx.navigation.NavController) {
     val dayApp = appEvents.filter { it.date == selected.toString() }.sortedBy { it.time }
     val dayMeals = meals.onDate(selectedIso)
 
+    // Dagens punkter i én liste efter tidspunkt. Kilden ses på farvestregen og et lille ikon.
+    val entries = buildList {
+        if (showFamily) dayEvents.forEach { event ->
+            add(Entry("fam-${event.eventId}-${event.begin}", CalendarMath.minutesOn(event, selected, zone)) {
+                AgendaRow(
+                    color = Color(event.color or 0xFF000000.toInt()),
+                    title = event.title,
+                    detail = listOf(
+                        CalendarMath.timeLabel(event, selected, zone),
+                        event.location,
+                        if (event.recurring) "fast" else "",
+                    ).filter { it.isNotBlank() }.joinToString(" · "),
+                    onClick = { openEvent = event },
+                    who = EventWho.parse(event.description),
+                    profiles = profiles.orEmpty(),
+                )
+            })
+        }
+        if (showReminders) {
+            dayReminders.forEach { event ->
+                add(Entry("rem-${event.eventId}-${event.begin}", CalendarMath.minutesOn(event, selected, zone)) {
+                    AgendaRow(
+                        color = Color(event.color or 0xFF000000.toInt()),
+                        title = event.title,
+                        detail = CalendarMath.timeLabel(event, selected, zone),
+                        onClick = { openReminder = event },
+                        who = EventWho.parse(event.description),
+                        profiles = profiles.orEmpty(),
+                        icon = Icons.Outlined.School,
+                    )
+                })
+            }
+            dayApp.forEach { event ->
+                val minutes = runCatching { LocalTime.parse(event.time) }.getOrNull()?.let { it.hour * 60 + it.minute } ?: -1
+                add(Entry("app-${event.id}", minutes) {
+                    AgendaRow(
+                        color = Color(AppCalendar.COLOR),
+                        title = event.title,
+                        detail = listOf(event.time.replace(':', '.').ifBlank { "Hele dagen" }, event.child)
+                            .filter { it.isNotBlank() }.joinToString(" · "),
+                        onClick = { openApp = event },
+                        icon = Icons.Outlined.PhoneAndroid,
+                    )
+                })
+            }
+        }
+        shownSchedules.forEach { choice ->
+            val items = scheduleEvents[choice.key].orEmpty().filter { it.isOn(selected) }
+                .sortedBy { CalendarMath.minutesOn(it, selected, zone) }
+            if (items.isNotEmpty()) {
+                add(Entry("schedule-${choice.key}", items.minOf { CalendarMath.minutesOn(it, selected, zone) }) {
+                    ScheduleRow(
+                        name = choice.name,
+                        color = Color(items.first().color or 0xFF000000.toInt()),
+                        summary = CalendarMath.daySummary(items, selected, zone),
+                        items = items,
+                        day = selected,
+                        zone = zone,
+                        expanded = choice.key in expandedSchedules,
+                        onToggle = {
+                            expandedSchedules = if (choice.key in expandedSchedules) expandedSchedules - choice.key
+                            else expandedSchedules + choice.key
+                        },
+                        onOpen = { openAula = it },
+                    )
+                })
+            }
+        }
+        if (showFamily) CalendarMirror.pendingOn(requests, selected).forEach { r ->
+            add(Entry("pending-${r.id}", if (r.startMinutes < 0) -1 else r.startMinutes) {
+                AgendaRow(
+                    color = Muted,
+                    title = r.title,
+                    detail = "Venter på at blive gemt i kalenderen",
+                    onClick = null,
+                    who = r.who.takeIf { it.isNotEmpty() },
+                    profiles = profiles.orEmpty(),
+                    icon = Icons.Outlined.Schedule,
+                )
+            })
+        }
+        // Aftensmaden står ved spisetid.
+        if (showMeals) dayMeals.forEach { meal ->
+            add(Entry("meal-${meal.id}", 17 * 60 + 30) {
+                AgendaRow(
+                    color = Yellow,
+                    title = meal.title,
+                    detail = if (meal.cook.isBlank()) "Aftensmad" else "Aftensmad · ${meal.cook} laver mad",
+                    onClick = null,
+                    icon = Icons.Outlined.Restaurant,
+                )
+            })
+        }
+    }.sortedBy { it.sort }
+
+    val dots = buildList {
+        if (showFamily) addAll(events)
+        addAll(shownAula)
+        if (showReminders) {
+            addAll(shownApp)
+            addAll(reminderEvents)
+        }
+    }
+
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             ScreenHeader(
@@ -248,32 +374,35 @@ fun CalendarScreen(vm: AppViewModel, nav: androidx.navigation.NavController) {
                 "Kalender",
             ) {
                 if (awayFromToday || selected != today) {
-                    TextButton(onClick = { selectedIso = today.toString() }) {
-                        Text("I dag", fontWeight = FontWeight.Bold)
+                    IconButton(onClick = { selectedIso = today.toString() }, modifier = Modifier.size(40.dp)) {
+                        Icon(Icons.Filled.Today, contentDescription = "Gå til i dag")
                     }
                 }
-                IconButton(onClick = { move(-1) }) {
+                IconButton(onClick = { monthView = !monthView }, modifier = Modifier.size(40.dp)) {
+                    Icon(
+                        if (monthView) Icons.Filled.CalendarViewWeek else Icons.Filled.CalendarViewMonth,
+                        contentDescription = if (monthView) "Vis uge" else "Vis måned",
+                    )
+                }
+                IconButton(onClick = { move(-1) }, modifier = Modifier.size(40.dp)) {
                     Icon(
                         Icons.AutoMirrored.Filled.KeyboardArrowLeft,
                         contentDescription = if (monthView) "Forrige måned" else "Forrige uge",
                     )
                 }
-                IconButton(onClick = { move(1) }) {
+                IconButton(onClick = { move(1) }, modifier = Modifier.size(40.dp)) {
                     Icon(
                         Icons.AutoMirrored.Filled.KeyboardArrowRight,
                         contentDescription = if (monthView) "Næste måned" else "Næste uge",
                     )
                 }
+                IconButton(onClick = { panelOpen = true }, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.Filled.Tune, contentDescription = "Vis i kalenderen")
+                }
             }
-            Segmented(
-                options = listOf("Uge", "Måned"),
-                selected = if (monthView) 1 else 0,
-                onSelect = { monthView = it == 1 },
-                modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 8.dp),
-            )
 
             if (!monthView) {
-                WeekStrip(weekStart, selected, today, events + shownAula + shownApp + reminderEvents) { selectedIso = it.toString() }
+                WeekStrip(weekStart, selected, today, dots) { selectedIso = it.toString() }
             }
 
             LazyColumn(
@@ -283,11 +412,12 @@ fun CalendarScreen(vm: AppViewModel, nav: androidx.navigation.NavController) {
             ) {
                 if (monthView) {
                     item(key = "month") {
-                        MonthGrid(monthStart, gridStart, gridEnd, selected, today, events + shownAula + shownApp + reminderEvents) {
+                        MonthGrid(monthStart, gridStart, gridEnd, selected, today, dots) {
                             selectedIso = it.toString()
                         }
                     }
                 }
+                // Kun når noget mangler. Ellers ligger kalendervalget i panelet.
                 item(key = "status") {
                     when {
                         familyKey.isBlank() && isParent && !granted -> InfoCard(
@@ -308,167 +438,26 @@ fun CalendarScreen(vm: AppViewModel, nav: androidx.navigation.NavController) {
                             button = if (isParent) "Vælg familiekalender" else null,
                             onClick = { choosing = true },
                         )
-                        local != null -> Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                "Familiekalender: $familyName",
-                                Modifier.weight(1f),
-                                fontSize = 13.sp,
-                                color = Muted,
-                            )
-                            if (isParent) {
-                                TextButton(onClick = { choosing = true }) {
-                                    Text("Skift", fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-                        else -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(
-                                "Familiekalender: $familyName · ${syncLabel(syncInfo?.syncedAt)}",
-                                fontSize = 13.sp,
-                                color = Muted,
-                            )
-                            if (syncInfo == null) {
-                                Text(
-                                    "Kalenderen er ikke hentet endnu. Den hentes, når en forælder med adgang " +
-                                        "til kalenderen åbner appen.",
-                                    fontSize = 14.sp,
-                                )
-                            }
-                            if (isParent && !granted) {
-                                InfoCard(
-                                    title = "Opret aftaler fra denne telefon",
-                                    text = "Giv appen adgang til telefonens kalender for at se aftalerne direkte og oprette nye.",
-                                    button = "Giv adgang til kalenderen",
-                                    onClick = { permissionLauncher.launch(calendarPermissions) },
-                                )
-                            } else if (isParent && loaded) {
-                                InfoCard(
-                                    title = "Familiekalenderen mangler her",
-                                    text = "Telefonen viser en kopi. Del \"$familyName\" med telefonens Google-konto " +
-                                        "for at oprette aftaler herfra.",
-                                    button = "Vælg en anden kalender",
-                                    onClick = { choosing = true },
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if (isParent) {
-                    item(key = "aula") {
-                        Row(
-                            Modifier.horizontalScroll(rememberScrollState()),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            schedules.forEach { choice ->
-                                FilterChip(
-                                    selected = choice.on,
-                                    onClick = {
-                                        if (!granted) permissionLauncher.launch(calendarPermissions)
-                                        else aula.setCalendarOn(choice.key, !choice.on)
-                                    },
-                                    label = { Text(choice.name, maxLines = 1) },
-                                )
-                            }
-                            if (schedules.size < AulaToCalendar.MAX_SCHEDULES) {
-                                FilterChip(
-                                    selected = false,
-                                    onClick = { if (!granted) permissionLauncher.launch(calendarPermissions) else aulaChoosing = true },
-                                    label = { Text(if (schedules.isEmpty()) "Tilføj Aula-skema" else "+ Skema") },
-                                )
-                            }
-                            TextButton(onClick = { nav.navigate("aula") }) {
-                                Text("Aula-beskeder", fontWeight = FontWeight.Bold)
-                            }
-                        }
+                        local == null && syncInfo == null -> Text(
+                            "Kalenderen er ikke hentet endnu. Den hentes, når en forælder med adgang " +
+                                "til kalenderen åbner appen.",
+                            fontSize = 14.sp,
+                        )
+                        local == null && isParent && loaded && granted -> InfoCard(
+                            title = "Familiekalenderen mangler her",
+                            text = "Telefonen viser en kopi. Del \"$familyName\" med telefonens Google-konto " +
+                                "for at oprette aftaler herfra.",
+                            button = "Vælg en anden kalender",
+                            onClick = { choosing = true },
+                        )
+                        else -> {}
                     }
                 }
                 item(key = "day") {
                     SectionLabel((if (selected == today) "I dag · " else "") + Dates.long(selected))
                 }
-                items(dayEvents, key = { "${it.eventId}-${it.begin}" }) { event ->
-                    AgendaRow(
-                        color = Color(event.color or 0xFF000000.toInt()),
-                        title = event.title,
-                        detail = listOf(
-                            CalendarMath.timeLabel(event, selected, zone),
-                            event.location,
-                            if (event.recurring) "fast" else "",
-                        ).filter { it.isNotBlank() }.joinToString(" · "),
-                        onClick = { openEvent = event },
-                        who = EventWho.parse(event.description),
-                        profiles = profiles.orEmpty(),
-                    )
-                }
-                items(dayApp, key = { "app-" + it.id }) { event ->
-                    AgendaRow(
-                        color = Color(AppCalendar.COLOR),
-                        title = event.title,
-                        detail = listOf(
-                            event.time.replace(':', '.').ifBlank { "Hele dagen" },
-                            event.child,
-                            "kun i appen",
-                        ).filter { it.isNotBlank() }.joinToString(" · "),
-                        onClick = { openApp = event },
-                    )
-                }
-                items(dayReminders, key = { "rem-${it.eventId}-${it.begin}" }) { event ->
-                    AgendaRow(
-                        color = Color(event.color or 0xFF000000.toInt()),
-                        title = event.title,
-                        detail = listOf(CalendarMath.timeLabel(event, selected, zone), "fra Aula")
-                            .filter { it.isNotBlank() }.joinToString(" · "),
-                        onClick = { openReminder = event },
-                        who = EventWho.parse(event.description),
-                        profiles = profiles.orEmpty(),
-                    )
-                }
-                // Hvert skema for sig, med kalenderens navn som overskrift.
-                shownSchedules.forEach { choice ->
-                    val dayItems = scheduleEvents[choice.key].orEmpty().filter { it.isOn(selected) }
-                    if (dayItems.isNotEmpty()) {
-                        item(key = "schedule-head-${choice.key}") {
-                            Text(
-                                choice.name,
-                                Modifier.padding(top = 6.dp),
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Muted,
-                            )
-                        }
-                        items(dayItems, key = { "schedule-${choice.key}-${it.eventId}-${it.begin}" }) { event ->
-                            AgendaRow(
-                                color = Color(event.color or 0xFF000000.toInt()),
-                                title = event.title,
-                                detail = listOf(CalendarMath.timeLabel(event, selected, zone), event.location)
-                                    .filter { it.isNotBlank() }.joinToString(" · "),
-                                onClick = { openAula = event },
-                            )
-                        }
-                    }
-                }
-                items(CalendarMirror.pendingOn(requests, selected), key = { "pending-" + it.id }) { r ->
-                    AgendaRow(
-                        color = Muted,
-                        title = r.title,
-                        detail = "Venter på at blive gemt i kalenderen",
-                        onClick = null,
-                        who = r.who.takeIf { it.isNotEmpty() },
-                        profiles = profiles.orEmpty(),
-                    )
-                }
-                items(dayMeals, key = { "meal-" + it.id }) { meal ->
-                    AgendaRow(
-                        color = Yellow,
-                        title = "Madplan: ${meal.title}",
-                        detail = if (meal.cook.isBlank()) "Fra madplanen" else "${meal.cook} laver mad · fra madplanen",
-                        onClick = null,
-                    )
-                }
-                if ((local != null || readsCopy) && dayEvents.isEmpty() && dayMeals.isEmpty() && shownAula.none { it.isOn(selected) } &&
-                    dayApp.isEmpty() && dayReminders.isEmpty()
-                ) {
+                items(entries, key = { it.key }) { it.content() }
+                if ((local != null || readsCopy) && entries.isEmpty()) {
                     item(key = "empty") {
                         Text("Ingen aftaler denne dag.", Modifier.padding(vertical = 8.dp), color = Muted)
                     }
@@ -476,7 +465,7 @@ fun CalendarScreen(vm: AppViewModel, nav: androidx.navigation.NavController) {
                 // Ugens ugeplaner fra Aula: samme uanset hvilken dag i ugen der er valgt.
                 if (weekPlans.isNotEmpty()) {
                     item(key = "weekplans") {
-                        WeekplanBox(Dates.weekNumber(selected), weekPlans)
+                        WeekplanBox(Dates.weekNumber(selected), weekPlans, onOpen = { openWeekplan = it })
                     }
                 }
             }
@@ -561,6 +550,88 @@ fun CalendarScreen(vm: AppViewModel, nav: androidx.navigation.NavController) {
                 aulaChoosing = false
             },
             onDismiss = { aulaChoosing = false },
+        )
+    }
+
+    if (panelOpen) {
+        ModalBottomSheet(onDismissRequest = { panelOpen = false }) {
+            Column(
+                Modifier.padding(start = 24.dp, end = 24.dp, bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text("Vis i kalenderen", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text("Gælder kun denne telefon.", fontSize = 13.sp, color = Muted)
+                Spacer(Modifier.height(8.dp))
+                ToggleRow(
+                    title = "Familiekalender",
+                    detail = when {
+                        familyKey.isBlank() -> "Ikke valgt"
+                        local != null -> familyName
+                        else -> "$familyName · ${syncLabel(syncInfo?.syncedAt)}"
+                    },
+                    checked = showFamily,
+                    onChange = { showFamily = it; viewPrefs.set("family", it) },
+                )
+                if (reminderKey.isNotBlank() || appEvents.isNotEmpty()) {
+                    ToggleRow(
+                        title = "Huskeliste fra Aula",
+                        detail = settings?.aulaReminderName.orEmpty(),
+                        checked = showReminders,
+                        onChange = { showReminders = it; viewPrefs.set("reminders", it) },
+                    )
+                }
+                schedules.forEach { choice ->
+                    ToggleRow(
+                        title = choice.name,
+                        detail = "Skema fra Aula",
+                        checked = choice.on,
+                        onChange = { aula.setCalendarOn(choice.key, it) },
+                    )
+                }
+                ToggleRow(
+                    title = "Madplan",
+                    detail = "Aftensmaden ved spisetid",
+                    checked = showMeals,
+                    onChange = { showMeals = it; viewPrefs.set("meals", it) },
+                )
+                if (isParent) {
+                    HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                    if (familyKey.isNotBlank()) {
+                        TextButton(onClick = { panelOpen = false; choosing = true }) { Text("Skift familiekalender") }
+                    }
+                    if (schedules.size < AulaToCalendar.MAX_SCHEDULES) {
+                        TextButton(onClick = {
+                            panelOpen = false
+                            if (!granted) permissionLauncher.launch(calendarPermissions) else aulaChoosing = true
+                        }) { Text("Tilføj skema fra Aula") }
+                    }
+                    if (!granted) {
+                        TextButton(onClick = { permissionLauncher.launch(calendarPermissions) }) {
+                            Text("Giv adgang til telefonens kalender")
+                        }
+                    }
+                    TextButton(onClick = { panelOpen = false; nav.navigate("aula") }) {
+                        Text("Åbn Aula-beskeder", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+
+    openWeekplan?.let { plan ->
+        AlertDialog(
+            onDismissRequest = { openWeekplan = null },
+            title = { Text(listOf(plan.child, plan.title).filter { it.isNotBlank() }.joinToString(" · ")) },
+            text = {
+                Column(
+                    Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (plan.from.isNotBlank()) Text(plan.from, fontSize = 13.sp, color = Muted)
+                    Text(plan.text, fontSize = 14.sp, lineHeight = 20.sp)
+                }
+            },
+            confirmButton = { TextButton(onClick = { openWeekplan = null }) { Text("Luk") } },
         )
     }
 
@@ -913,6 +984,9 @@ private fun AgendaRow(
     onClick: (() -> Unit)?,
     who: List<String>? = null,
     profiles: List<Profile> = emptyList(),
+    /** Lille ikon for hvor punktet kommer fra (Aula, madplan …). */
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    trailing: androidx.compose.ui.graphics.vector.ImageVector? = null,
 ) {
     Row(
         Modifier
@@ -932,12 +1006,21 @@ private fun AgendaRow(
                 .background(color)
         )
         Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (icon != null) {
+                    Icon(icon, contentDescription = null, Modifier.size(16.dp), tint = Muted)
+                    Spacer(Modifier.width(6.dp))
+                }
+                Text(title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            }
             if (detail.isNotBlank()) {
                 Text(detail, fontSize = 14.sp, color = Muted)
             }
         }
         WhoBadges(who, profiles, Modifier.align(Alignment.CenterVertically))
+        if (trailing != null) {
+            Icon(trailing, contentDescription = null, Modifier.align(Alignment.CenterVertically), tint = Muted)
+        }
     }
 }
 
@@ -1387,42 +1470,95 @@ private fun CancelRangeDialog(
     )
 }
 
-/** Ugens ugeplaner fra Aula, ét kort pr. barn og plan. Teksten kan foldes ud. */
+/** Ugens ugeplaner fra Aula, én linje pr. plan. Et tryk åbner planen. */
 @Composable
-private fun WeekplanBox(week: Int, plans: List<dk.familieapp.data.Weekplan>) {
-    var open by rememberSaveable { mutableStateOf("") }
-    Surface(
-        Modifier.fillMaxWidth().padding(top = 12.dp),
-        shape = RoundedCornerShape(20.dp),
-        color = Mint,
-    ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Ugeplaner · uge $week", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+private fun WeekplanBox(week: Int, plans: List<dk.familieapp.data.Weekplan>, onOpen: (dk.familieapp.data.Weekplan) -> Unit) {
+    Surface(Modifier.fillMaxWidth().padding(top = 12.dp), shape = RoundedCornerShape(20.dp), color = Mint) {
+        Column(Modifier.padding(vertical = 8.dp)) {
             plans.forEach { plan ->
-                val expanded = open == plan.id
-                Surface(
-                    Modifier.fillMaxWidth().clickable { open = if (expanded) "" else plan.id },
-                    shape = RoundedCornerShape(14.dp),
-                    color = Color.White,
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpen(plan) }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            listOf(plan.child, plan.title).filter { it.isNotBlank() }.joinToString(" · "),
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        if (plan.from.isNotBlank()) Text(plan.from, fontSize = 12.sp, color = Muted)
-                        Text(
-                            plan.text,
-                            fontSize = 14.sp,
-                            lineHeight = 19.sp,
-                            maxLines = if (expanded) Int.MAX_VALUE else 4,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                        )
-                        Text(if (expanded) "Vis mindre" else "Vis hele", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Green)
-                    }
+                    Icon(Icons.Outlined.MenuBook, contentDescription = null, Modifier.size(18.dp), tint = Green)
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        "Ugeplan uge $week" + if (plan.child.isNotBlank()) " · ${plan.child}" else "",
+                        Modifier.weight(1f),
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Muted)
                 }
             }
         }
     }
+}
+
+/** Et barns skema på én linje. Et tryk folder dagens timer ud. */
+@Composable
+private fun ScheduleRow(
+    name: String,
+    color: Color,
+    summary: String,
+    items: List<CalendarEvent>,
+    day: LocalDate,
+    zone: ZoneId,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    onOpen: (CalendarEvent) -> Unit,
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color.White),
+    ) {
+        AgendaRow(
+            color = color,
+            title = name,
+            detail = summary,
+            onClick = onToggle,
+            icon = Icons.Outlined.School,
+            trailing = if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+        )
+        if (expanded) {
+            items.forEach { event ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpen(event) }
+                        .padding(start = 32.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
+                ) {
+                    Text(CalendarMath.timeLabel(event, day, zone), Modifier.width(96.dp), fontSize = 13.sp, color = Muted)
+                    Text(event.title, Modifier.weight(1f), fontSize = 14.sp)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+    }
+}
+
+@Composable
+private fun ToggleRow(title: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            if (detail.isNotBlank()) Text(detail, fontSize = 13.sp, color = Muted)
+        }
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+/** Hvad kalenderen viser på denne telefon. */
+private class CalendarViewPrefs(context: Context) {
+    private val prefs = context.getSharedPreferences("kalendervisning", Context.MODE_PRIVATE)
+    fun get(key: String): Boolean = prefs.getBoolean(key, true)
+    fun set(key: String, value: Boolean) = prefs.edit().putBoolean(key, value).apply()
 }

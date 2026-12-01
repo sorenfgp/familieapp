@@ -80,6 +80,27 @@ object CalendarMath {
     }
 
     fun clock(time: LocalTime): String = clock.format(time)
+
+    /** Sortering på en dag: heldags og aftaler, der startede før dagen, først (-1), ellers minutter efter midnat. */
+    fun minutesOn(event: CalendarEvent, day: LocalDate, zone: ZoneId): Int {
+        if (event.allDay) return -1
+        val start = Instant.ofEpochMilli(event.begin).atZone(zone)
+        return if (start.toLocalDate() != day) -1 else start.hour * 60 + start.minute
+    }
+
+    /** Et skema på én linje, fx "8.00–14.00 · 6 timer". Tom, hvis der intet er den dag. */
+    fun daySummary(events: List<CalendarEvent>, day: LocalDate, zone: ZoneId): String {
+        val onDay = events.filter { it.isOn(day) }
+        if (onDay.isEmpty()) return ""
+        val timed = onDay.filter { !it.allDay }
+        if (timed.isEmpty()) return "Hele dagen"
+        val dayStart = day.atStartOfDay(zone).toInstant().toEpochMilli()
+        val dayEnd = day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val start = Instant.ofEpochMilli(timed.minOf { maxOf(it.begin, dayStart) }).atZone(zone)
+        val end = Instant.ofEpochMilli(timed.maxOf { minOf(it.end, dayEnd) }).atZone(zone)
+        val count = timed.size
+        return "${clock.format(start)}–${clock.format(end)} · $count ${if (count == 1) "time" else "timer"}"
+    }
 }
 
 /**
