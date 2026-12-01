@@ -226,4 +226,45 @@ class AulaTest {
         fun add(r: List<dk.familieapp.data.AulaReminder>, existing: List<dk.familieapp.data.AppEvent>) =
             dk.familieapp.data.AulaToCalendar.toAdd(r, existing)
     }
+
+    @Test
+    fun weekplansAreStoredPerWeek() {
+        val items = listOf(
+            AulaItem(id = "ugeplan-mu-Ida-49-5", kind = "ugeplan", title = "Ugebrev uge 49", time = "2026-11-30T00:00", text = "Skovtur", children = listOf("Ida")),
+            AulaItem(id = "ugeplan-meebook-Emil-50", kind = "ugeplan", title = "Ugeplan uge 50", time = "2026-12-07T00:00", text = "Dansk", children = listOf("Emil")),
+            AulaItem(id = "besked-1", kind = "besked", title = "x", time = "2026-11-30T10:00"),
+        )
+        val plans = dk.familieapp.data.AulaToCalendar.weekplans(items, now = 5)
+        assertEquals(listOf("2026-11-30", "2026-12-07"), plans.map { it.week })
+        // Samme uge uanset hvilken dag der er valgt.
+        assertEquals(listOf("Ida"), dk.familieapp.data.AulaToCalendar.weekplansFor(plans, LocalDate.of(2026, 12, 6)).map { it.child })
+        assertEquals(listOf("Emil"), dk.familieapp.data.AulaToCalendar.weekplansFor(plans, LocalDate.of(2026, 12, 7)).map { it.child })
+    }
+
+    @Test
+    fun reminderDescriptionRoundTrips() {
+        val reminder = dk.familieapp.data.AulaReminder(id = "abc", date = "2026-12-04", title = "Medbring guf", details = "Til juleklip.", child = "Ida", sourceId = "besked-1")
+        val description = dk.familieapp.data.AulaToCalendar.description(reminder, "Juleklip")
+        assertTrue(description.contains("Fra Aula: Juleklip"))
+        assertTrue(description.endsWith("Hvem: Ida"))
+        val event = dk.familieapp.data.CalendarEvent(
+            eventId = 7, title = "Medbring guf", begin = 0, end = 0, allDay = true, location = "", calendarId = 1, color = 0,
+            firstDay = LocalDate.of(2026, 12, 4), lastDay = LocalDate.of(2026, 12, 4), description = description,
+        )
+        val back = dk.familieapp.data.AulaToCalendar.fromCalendarEvent(event)
+        assertEquals("aula-abc", back.id)
+        assertEquals("besked-1", back.sourceId)
+        assertEquals("Ida", back.child)
+        // Den gemte aftale fanges som dobbelt, også hvis Claude har en ny formulering.
+        assertTrue(dk.familieapp.data.AulaToCalendar.isDuplicate(reminder.copy(id = "new", title = "Guf til juleklip"), listOf(back)))
+    }
+
+    @Test
+    fun oldSingleAulaCalendarIsMigrated() {
+        val old = dk.familieapp.data.AulaSnapshot(calendarKey = "k1", calendarName = "Ida skema", calendarOn = false)
+        val migrated = old.migrated()
+        assertEquals(listOf(dk.familieapp.data.AulaCalendarChoice("k1", "Ida skema", false)), migrated.calendars)
+        assertEquals("", migrated.calendarKey)
+        assertEquals(migrated, migrated.migrated())
+    }
 }

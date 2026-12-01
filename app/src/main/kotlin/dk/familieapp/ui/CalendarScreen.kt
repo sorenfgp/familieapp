@@ -13,6 +13,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -40,6 +41,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dk.familieapp.data.AppCalendar
+import dk.familieapp.data.AulaToCalendar
 import dk.familieapp.data.CalendarEvent
 import dk.familieapp.data.CalendarMath
 import dk.familieapp.data.CalendarMirror
@@ -113,13 +115,23 @@ fun CalendarScreen(vm: AppViewModel, nav: androidx.navigation.NavController) {
     var choosing by remember { mutableStateOf(false) }
     var creating by remember { mutableStateOf(false) }
     var openEvent by remember { mutableStateOf<CalendarEvent?>(null) }
-    // Aula-kalenderen: kun forældre, kun på denne telefon, og kan slås til og fra.
+    // Børnenes skemaer fra Aula: op til to kalendere, kun forældre, kun på denne telefon.
     val aula = vm.aula
-    val aulaKey = aula.snapshot.calendarKey
-    val aulaOn = isParent && aula.snapshot.calendarOn && aulaKey.isNotBlank()
-    var aulaEvents by remember { mutableStateOf(emptyList<CalendarEvent>()) }
+    val schedules = if (isParent) aula.snapshot.calendars else emptyList()
+    val shownSchedules = schedules.filter { it.on }
+    var scheduleEvents by remember { mutableStateOf(emptyMap<String, List<CalendarEvent>>()) }
     var aulaChoosing by remember { mutableStateOf(false) }
     var openAula by remember { mutableStateOf<CalendarEvent?>(null) }
+    // Aula-huskelistens Google-kalender: alle ser den. Telefoner uden kalenderen læser en kopi.
+    val reminderKey = settings?.aulaReminderKey.orEmpty()
+    val reminderMirror by vm.aulaReminderMirror.collectAsStateWithLifecycle()
+    var reminderLocal by remember { mutableStateOf<DeviceCalendar?>(null) }
+    var reminderLocalEvents by remember { mutableStateOf(emptyList<CalendarEvent>()) }
+    var openReminder by remember { mutableStateOf<CalendarEvent?>(null) }
+    // Ugeplaner fra Aula (gemt i appens data).
+    val weekplans by vm.weekplans.collectAsStateWithLifecycle()
+    // Hent nyt fra Aula i baggrunden, hvis det er længe siden.
+    LaunchedEffect(isParent) { if (isParent) aula.fetchIfOld() }
     // Familieappens egen kalender: kun i appen, ikke i Google. Hele familien ser den, kun forældre kan slette.
     val appEvents by vm.appEvents.collectAsStateWithLifecycle()
     var openApp by remember { mutableStateOf<dk.familieapp.data.AppEvent?>(null) }
@@ -129,7 +141,7 @@ fun CalendarScreen(vm: AppViewModel, nav: androidx.navigation.NavController) {
         granted = repo.hasReadPermission()
         refresh += 1
     }
-    LaunchedEffect(granted, rangeStart, rangeEnd, familyKey, refresh, aulaOn, aulaKey) {
+    LaunchedEffect(granted, rangeStart, rangeEnd, familyKey, refresh, shownSchedules, reminderKey) {
         if (granted) {
             allCalendars = repo.calendars()
             val found = repo.findCalendar(familyKey, allCalendars)
@@ -140,13 +152,17 @@ fun CalendarScreen(vm: AppViewModel, nav: androidx.navigation.NavController) {
         } else {
             familyCalendar = null
         }
-        aulaEvents = if (granted && aulaOn) {
-            repo.findCalendar(aulaKey, allCalendars)
-                ?.takeIf { it.key != familyKey }
-                ?.let { repo.events(rangeStart, rangeEnd, it.id) }.orEmpty()
+        scheduleEvents = if (granted) {
+            shownSchedules.associate { choice ->
+                choice.key to repo.findCalendar(choice.key, allCalendars)
+                    ?.takeIf { it.key != familyKey }
+                    ?.let { repo.events(rangeStart, rangeEnd, it.id) }.orEmpty()
+            }
         } else {
-            emptyList()
+            emptyMap()
         }
+        reminderLocal = if (granted && reminderKey.isNotBlank()) repo.findCalendar(reminderKey, allCalendars) else null
+        reminderLocalEvents = reminderLocal?.let { repo.events(rangeStart, rangeEnd, it.id) }.orEmpty()
         loaded = true
     }
 
@@ -210,8 +226,16 @@ fun CalendarScreen(vm: AppViewModel, nav: androidx.navigation.NavController) {
 
     val monthName = Dates.months[selected.monthValue - 1].replaceFirstChar { it.uppercase() }
     val dayEvents = events.filter { it.isOn(selected) }
-    val shownAula = if (aulaOn) aulaEvents else emptyList()
-    val dayAula = shownAula.filter { it.isOn(selected) }
+    val shownAula = shownSchedules.flatMap { scheduleEvents[it.key].orEmpty() }
+    val reminderEvents = when {
+        reminderKey.isBlank() -> emptyList()
+        reminderLocal != null -> reminderLocalEvents
+        else -> CalendarMirror.eventsBetween(reminderMirror, rangeStart, rangeEnd, zone)
+    }
+    val dayReminders = reminderEvents.filter { it.isOn(selected) }
+    val weekPlans = AulaToCalendar.weekplansFor(weekplans, selected)
+    // Viser vi en anden uge eller måned end den med i dag?
+    val awayFromToday = if (monthView) monthStart != today.withDayOfMonth(1) else weekStart != Dates.weekStart(today)
     val shownApp = appEvents.mapNotNull { AppCalendar.asEvent(it, zone) }
     val dayApp = appEvents.filter { it.date == selected.toString() }.sortedBy { it.time }
     val dayMeals = meals.onDate(selectedIso)
@@ -223,6 +247,11 @@ fun CalendarScreen(vm: AppViewModel, nav: androidx.navigation.NavController) {
                 else "$monthName ${selected.year} · uge ${Dates.weekNumber(weekStart)}",
                 "Kalender",
             ) {
+                if (awayFromToday || selected != today) {
+                    TextButton(onClick = { selectedIso = today.toString() }) {
+                        Text("I dag", fontWeight = FontWeight.Bold)
+                    }
+                }
                 IconButton(onClick = { move(-1) }) {
                     Icon(
                         Icons.AutoMirrored.Filled.KeyboardArrowLeft,
@@ -244,7 +273,7 @@ fun CalendarScreen(vm: AppViewModel, nav: androidx.navigation.NavController) {
             )
 
             if (!monthView) {
-                WeekStrip(weekStart, selected, today, events + shownAula + shownApp) { selectedIso = it.toString() }
+                WeekStrip(weekStart, selected, today, events + shownAula + shownApp + reminderEvents) { selectedIso = it.toString() }
             }
 
             LazyColumn(
@@ -254,7 +283,7 @@ fun CalendarScreen(vm: AppViewModel, nav: androidx.navigation.NavController) {
             ) {
                 if (monthView) {
                     item(key = "month") {
-                        MonthGrid(monthStart, gridStart, gridEnd, selected, today, events + shownAula + shownApp) {
+                        MonthGrid(monthStart, gridStart, gridEnd, selected, today, events + shownAula + shownApp + reminderEvents) {
                             selectedIso = it.toString()
                         }
                     }
@@ -327,18 +356,28 @@ fun CalendarScreen(vm: AppViewModel, nav: androidx.navigation.NavController) {
 
                 if (isParent) {
                     item(key = "aula") {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(
-                                selected = aulaOn,
-                                onClick = {
-                                    when {
-                                        !granted -> permissionLauncher.launch(calendarPermissions)
-                                        aulaKey.isBlank() -> aulaChoosing = true
-                                        else -> aula.setCalendarOn(!aula.snapshot.calendarOn)
-                                    }
-                                },
-                                label = { Text(if (aulaKey.isBlank()) "Tilføj Aula-kalender" else "Aula-kalender") },
-                            )
+                        Row(
+                            Modifier.horizontalScroll(rememberScrollState()),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            schedules.forEach { choice ->
+                                FilterChip(
+                                    selected = choice.on,
+                                    onClick = {
+                                        if (!granted) permissionLauncher.launch(calendarPermissions)
+                                        else aula.setCalendarOn(choice.key, !choice.on)
+                                    },
+                                    label = { Text(choice.name, maxLines = 1) },
+                                )
+                            }
+                            if (schedules.size < AulaToCalendar.MAX_SCHEDULES) {
+                                FilterChip(
+                                    selected = false,
+                                    onClick = { if (!granted) permissionLauncher.launch(calendarPermissions) else aulaChoosing = true },
+                                    label = { Text(if (schedules.isEmpty()) "Tilføj Aula-skema" else "+ Skema") },
+                                )
+                            }
                             TextButton(onClick = { nav.navigate("aula") }) {
                                 Text("Aula-beskeder", fontWeight = FontWeight.Bold)
                             }
@@ -374,14 +413,40 @@ fun CalendarScreen(vm: AppViewModel, nav: androidx.navigation.NavController) {
                         onClick = { openApp = event },
                     )
                 }
-                items(dayAula, key = { "aula-${it.eventId}-${it.begin}" }) { event ->
+                items(dayReminders, key = { "rem-${it.eventId}-${it.begin}" }) { event ->
                     AgendaRow(
                         color = Color(event.color or 0xFF000000.toInt()),
-                        title = "Aula: ${event.title}",
-                        detail = listOf(CalendarMath.timeLabel(event, selected, zone), event.location)
+                        title = event.title,
+                        detail = listOf(CalendarMath.timeLabel(event, selected, zone), "fra Aula")
                             .filter { it.isNotBlank() }.joinToString(" · "),
-                        onClick = { openAula = event },
+                        onClick = { openReminder = event },
+                        who = EventWho.parse(event.description),
+                        profiles = profiles.orEmpty(),
                     )
+                }
+                // Hvert skema for sig, med kalenderens navn som overskrift.
+                shownSchedules.forEach { choice ->
+                    val dayItems = scheduleEvents[choice.key].orEmpty().filter { it.isOn(selected) }
+                    if (dayItems.isNotEmpty()) {
+                        item(key = "schedule-head-${choice.key}") {
+                            Text(
+                                choice.name,
+                                Modifier.padding(top = 6.dp),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Muted,
+                            )
+                        }
+                        items(dayItems, key = { "schedule-${choice.key}-${it.eventId}-${it.begin}" }) { event ->
+                            AgendaRow(
+                                color = Color(event.color or 0xFF000000.toInt()),
+                                title = event.title,
+                                detail = listOf(CalendarMath.timeLabel(event, selected, zone), event.location)
+                                    .filter { it.isNotBlank() }.joinToString(" · "),
+                                onClick = { openAula = event },
+                            )
+                        }
+                    }
                 }
                 items(CalendarMirror.pendingOn(requests, selected), key = { "pending-" + it.id }) { r ->
                     AgendaRow(
@@ -401,9 +466,17 @@ fun CalendarScreen(vm: AppViewModel, nav: androidx.navigation.NavController) {
                         onClick = null,
                     )
                 }
-                if ((local != null || readsCopy) && dayEvents.isEmpty() && dayMeals.isEmpty() && dayAula.isEmpty() && dayApp.isEmpty()) {
+                if ((local != null || readsCopy) && dayEvents.isEmpty() && dayMeals.isEmpty() && shownAula.none { it.isOn(selected) } &&
+                    dayApp.isEmpty() && dayReminders.isEmpty()
+                ) {
                     item(key = "empty") {
                         Text("Ingen aftaler denne dag.", Modifier.padding(vertical = 8.dp), color = Muted)
+                    }
+                }
+                // Ugens ugeplaner fra Aula: samme uanset hvilken dag i ugen der er valgt.
+                if (weekPlans.isNotEmpty()) {
+                    item(key = "weekplans") {
+                        WeekplanBox(Dates.weekNumber(selected), weekPlans)
                     }
                 }
             }
@@ -478,16 +551,63 @@ fun CalendarScreen(vm: AppViewModel, nav: androidx.navigation.NavController) {
 
     if (aulaChoosing) {
         CalendarChooser(
-            calendars = allCalendars,
-            currentKey = aulaKey,
-            title = "Aula-kalender",
+            calendars = allCalendars.filter { c -> schedules.none { it.key == c.key } },
+            currentKey = "",
+            title = "Skemakalender fra Aula",
             intro = "Vælg den kalender, du har abonneret på fra Aula i Google Kalender. Den vises kun på denne telefon. " +
                 "Se hvordan under Aula-beskeder.",
             onPick = { calendar ->
-                aula.setCalendar(calendar.key, calendar.name)
+                aula.addCalendar(calendar.key, calendar.name)
                 aulaChoosing = false
             },
             onDismiss = { aulaChoosing = false },
+        )
+    }
+
+    openReminder?.let { event ->
+        val canDelete = isParent && reminderLocal?.canWrite == true
+        AlertDialog(
+            onDismissRequest = { openReminder = null },
+            title = { Text(event.title) },
+            text = {
+                Column(
+                    Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        listOf(Dates.long(event.firstDay), CalendarMath.timeLabel(event, event.firstDay, zone))
+                            .filter { it.isNotBlank() }.joinToString(" · "),
+                        fontSize = 14.sp,
+                        color = Muted,
+                    )
+                    val text = EventWho.strip(event.description).lines()
+                        .filterNot { it.trim().startsWith("Aula-ref:") }.joinToString("\n").trim()
+                    if (text.isNotBlank()) Text(text, fontSize = 14.sp, lineHeight = 19.sp)
+                    EventWho.parse(event.description)?.let { Text("Gælder: ${it.joinToString(", ")}", fontSize = 13.sp, color = Muted) }
+                }
+            },
+            confirmButton = { TextButton(onClick = { openReminder = null }) { Text("Luk") } },
+            dismissButton = {
+                Row {
+                    if (reminderLocal != null) {
+                        TextButton(onClick = {
+                            openReminder = null
+                            show(event)
+                        }) { Text("Åbn") }
+                    }
+                    if (canDelete) {
+                        TextButton(onClick = {
+                            openReminder = null
+                            scope.launch {
+                                val ok = repo.deleteEvent(event.eventId)
+                                context.toast(if (ok) "Slettet" else "Kunne ikke slette")
+                                refresh += 1
+                                vm.syncCalendar(force = true)
+                            }
+                        }) { Text("Slet", color = Color(0xFFC8641B)) }
+                    }
+                }
+            },
         )
     }
 
@@ -1265,4 +1385,44 @@ private fun CancelRangeDialog(
             TextButton(onClick = onDismiss) { Text("Annullér") }
         },
     )
+}
+
+/** Ugens ugeplaner fra Aula, ét kort pr. barn og plan. Teksten kan foldes ud. */
+@Composable
+private fun WeekplanBox(week: Int, plans: List<dk.familieapp.data.Weekplan>) {
+    var open by rememberSaveable { mutableStateOf("") }
+    Surface(
+        Modifier.fillMaxWidth().padding(top = 12.dp),
+        shape = RoundedCornerShape(20.dp),
+        color = Mint,
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Ugeplaner · uge $week", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            plans.forEach { plan ->
+                val expanded = open == plan.id
+                Surface(
+                    Modifier.fillMaxWidth().clickable { open = if (expanded) "" else plan.id },
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color.White,
+                ) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            listOf(plan.child, plan.title).filter { it.isNotBlank() }.joinToString(" · "),
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        if (plan.from.isNotBlank()) Text(plan.from, fontSize = 12.sp, color = Muted)
+                        Text(
+                            plan.text,
+                            fontSize = 14.sp,
+                            lineHeight = 19.sp,
+                            maxLines = if (expanded) Int.MAX_VALUE else 4,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        )
+                        Text(if (expanded) "Vis mindre" else "Vis hele", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Green)
+                    }
+                }
+            }
+        }
+    }
 }

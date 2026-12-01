@@ -131,7 +131,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var draft by mutableStateOf<Recipe?>(null)
 
     /** Aula-overblikket. Gemmes kun på denne telefon. */
-    val aula by lazy { AulaController(getApplication<Application>(), viewModelScope) }
+    val aula by lazy {
+        AulaController(getApplication<Application>(), viewModelScope).also { it.onFetched = { items -> saveWeekplans(items) } }
+    }
 
     /** Retten på madplanen, som en ny opskrift skal kobles til, når den gemmes. */
     var linkMeal: PlannedMeal? = null
@@ -195,6 +197,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setPin(pin: String) = saveSettings { it.copy(parentPinHash = Pins.hash(householdKey(), pin)) }
 
     fun setFamilyCalendar(key: String, name: String) = saveSettings { it.copy(calendarKey = key, calendarName = name) }
+
+    /** Google-kalenderen til Aula-huskelisten. Gælder hele familien. */
+    fun setAulaReminderCalendar(key: String, name: String) = saveSettings { it.copy(aulaReminderKey = key, aulaReminderName = name) }
 
     /** Første profil i en ny familie: en forælder, som også vælger PIN. */
     fun createFirstParent(name: String, pin: String) {
@@ -406,6 +411,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     val calendarMirror: StateFlow<List<MirroredEvent>> = observe(Cols.calendarEvents)
+    val aulaReminderMirror: StateFlow<List<MirroredEvent>> = observe(Cols.aulaReminderEvents)
+
+    /** Børnenes ugeplaner fra Aula. Gemmes i familiens data, så alle kan se dem i kalenderen. */
+    val weekplans: StateFlow<List<dk.familieapp.data.Weekplan>> = observe(Cols.weekplans)
+
+    private fun saveWeekplans(items: List<dk.familieapp.data.AulaItem>) {
+        if (!isParent) return
+        val store = _store.value ?: return
+        val plans = dk.familieapp.data.AulaToCalendar.weekplans(items, now())
+        if (plans.isNotEmpty()) store.save(Cols.weekplans, plans)
+        // Ryd op i ugeplaner, der er mere end 8 uger gamle.
+        val cutoff = java.time.LocalDate.now().minusWeeks(8).toString()
+        val old = weekplans.value.filter { it.week < cutoff }.map { it.id }
+        if (old.isNotEmpty()) store.delete(Cols.weekplans, old)
+    }
     val calendarSync: StateFlow<CalendarSyncInfo?> = observe(Cols.calendarSync)
         .map { list -> list.firstOrNull { it.id == "main" } }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
@@ -425,14 +445,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun syncCalendar(force: Boolean = false) {
         val key = settings.value?.calendarKey.orEmpty()
+        val aulaKey = settings.value?.aulaReminderKey.orEmpty()
         val store = _store.value ?: return
-        if (key.isBlank() || !session.firebaseEnabled) return
+        if ((key.isBlank() && aulaKey.isBlank()) || !session.firebaseEnabled) return
         if (!force && now() - lastMirrorSync < 10 * 60 * 1000L) return
         lastMirrorSync = now()
         val app = getApplication<Application>()
         viewModelScope.launch {
             runCatching {
-                if (CalendarMirror.sync(app, store, key)) CalendarMirror.schedule(app)
+                if (CalendarMirror.sync(app, store, key, aulaKey)) CalendarMirror.schedule(app)
             }
         }
     }

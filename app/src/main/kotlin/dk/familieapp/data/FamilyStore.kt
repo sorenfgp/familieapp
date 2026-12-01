@@ -27,6 +27,9 @@ object Cols {
     val calendarRequests = Col("calendarRequests", CalendarRequest::class.java, CalendarRequest.serializer(), { it.id }, { r, id -> r.copy(id = id) })
     val recipeImages = Col("recipeImages", RecipeImage::class.java, RecipeImage.serializer(), { it.id }, { i, id -> i.copy(id = id) })
     val appEvents = Col("appEvents", AppEvent::class.java, AppEvent.serializer(), { it.id }, { e, id -> e.copy(id = id) })
+    val weekplans = Col("weekplans", Weekplan::class.java, Weekplan.serializer(), { it.id }, { w, id -> w.copy(id = id) })
+    /** Kopi af Aula-huskelistens Google-kalender til enheder uden adgang til den. */
+    val aulaReminderEvents = Col("aulaReminderEvents", MirroredEvent::class.java, MirroredEvent.serializer(), { it.id }, { e, id -> e.copy(id = id) })
     val calendarSync = Col("calendarSync", CalendarSyncInfo::class.java, CalendarSyncInfo.serializer(), { it.id }, { s, id -> s.copy(id = id) })
 }
 

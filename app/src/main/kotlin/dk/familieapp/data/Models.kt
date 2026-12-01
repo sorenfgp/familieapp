@@ -117,6 +117,22 @@ data class FamilySettings(
     val rejseplanenKey: String = "",
     /** Butikker, der indgår i tilbudsforslagene. Gælder hele familien. */
     val offerStores: List<String> = Offers.STORES,
+    /** Google-kalenderen til Aula-huskelisten. Der lægges kun ting i den fra Aula-importen. */
+    val aulaReminderKey: String = "",
+    val aulaReminderName: String = "",
+)
+
+/** Et barns ugeplan fra Aula for én uge. Gemmes kun i appens data, ikke i en kalender. */
+@Serializable
+data class Weekplan(
+    val id: String = "",
+    /** Mandagen i ugen, yyyy-MM-dd. */
+    val week: String = "",
+    val child: String = "",
+    val title: String = "",
+    val from: String = "",
+    val text: String = "",
+    val fetchedAt: Long = 0,
 )
 
 /** En fast pligt: samme barn på faste ugedage (1 = mandag … 7 = søndag). */

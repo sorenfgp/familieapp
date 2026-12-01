@@ -93,9 +93,11 @@ fun AulaScreen(vm: AppViewModel, nav: NavController) {
         return
     }
 
+    val scope = rememberCoroutineScope()
     var calendars by remember { mutableStateOf(emptyList<DeviceCalendar>()) }
     var granted by remember { mutableStateOf(repo.hasReadPermission()) }
-    var choosing by remember { mutableStateOf(false) }
+    // "schedule" (børnenes skema) eller "reminder" (huskelistens kalender).
+    var choosing by remember { mutableStateOf<String?>(null) }
     var showHandled by rememberSaveable { mutableStateOf(false) }
     var expanded by rememberSaveable { mutableStateOf("") }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -103,37 +105,114 @@ fun AulaScreen(vm: AppViewModel, nav: NavController) {
     }
     LaunchedEffect(granted) { if (granted) calendars = repo.calendars() }
 
+    // Huskelistens Google-kalender. Fælles for familien, valgt af en forælder.
+    val reminderKey = settings?.aulaReminderKey.orEmpty()
+    val reminderName = settings?.aulaReminderName.orEmpty()
+    val reminderCalendar = repo.findCalendar(reminderKey, calendars)?.takeIf { it.canWrite }
     val appEvents by vm.appEvents.collectAsStateWithLifecycle()
+    var existing by remember { mutableStateOf(emptyList<dk.familieapp.data.AppEvent>()) }
+    var reload by remember { mutableIntStateOf(0) }
+    LaunchedEffect(granted, reminderCalendar?.id, snapshot.remindersAt, reload) {
+        val calendar = reminderCalendar
+        val dates = snapshot.reminders.mapNotNull { runCatching { LocalDate.parse(it.date) }.getOrNull() }
+        existing = if (granted && calendar != null && dates.isNotEmpty()) {
+            repo.events(dates.min(), dates.max(), calendar.id).map { AulaToCalendar.fromCalendarEvent(it) }
+        } else {
+            emptyList()
+        }
+    }
+    // Ting, der allerede ligger i Google-kalenderen eller i appens gamle kalender, tæller som gemt.
+    val known = existing + appEvents
 
-    /** Gemmer i familieappens egen kalender, ikke i Google. Ligger den der allerede, sker der ikke noget. */
+    suspend fun insert(calendar: DeviceCalendar, reminder: AulaReminder): Boolean {
+        val date = LocalDate.parse(reminder.date)
+        val start = runCatching { LocalTime.parse(reminder.time.padStart(5, '0')) }.getOrNull()
+        return repo.insertEvent(
+            calendarId = calendar.id,
+            title = reminder.title,
+            location = "",
+            date = date,
+            start = start,
+            end = start?.plusHours(1),
+            description = AulaToCalendar.description(reminder, snapshot.items.firstOrNull { it.id == reminder.sourceId }?.title),
+            repeat = null,
+            endDate = date,
+        )
+    }
+
+    /** Kalenderen, der kan gemmes i lige nu, eller null med en forklaring. */
+    fun writableCalendar(): DeviceCalendar? {
+        val calendar = reminderCalendar
+        when {
+            reminderKey.isBlank() -> context.toast("Vælg først en Google-kalender til huskelisten")
+            !granted || !repo.hasWritePermission() -> permissionLauncher.launch(calendarPermissionsForAula)
+            calendar == null -> context.toast("$reminderName findes ikke med skriveadgang på denne telefon")
+            else -> return calendar
+        }
+        return null
+    }
+
+    /** Gemmer i huskelistens Google-kalender. Ligger den der allerede, sker der ikke noget. */
     fun addToCalendar(reminder: AulaReminder) {
         if (!AulaToCalendar.fits(reminder)) return
-        if (!AulaToCalendar.isDuplicate(reminder, appEvents)) {
-            vm.saveAppEvent(AulaToCalendar.toEvent(reminder, snapshot.items.firstOrNull { it.id == reminder.sourceId }?.title))
-            context.toast("Gemt i familieappens kalender")
-        } else {
-            context.toast("Ligger allerede i kalenderen")
+        val calendar = writableCalendar() ?: return
+        scope.launch {
+            if (AulaToCalendar.isDuplicate(reminder, known)) {
+                context.toast("Ligger allerede i kalenderen")
+            } else {
+                context.toast(if (insert(calendar, reminder)) "Gemt i ${calendar.name}" else "Kunne ikke gemme i kalenderen")
+            }
+            aula.markHandled(reminder)
+            reload += 1
+            vm.syncCalendar(force = true)
         }
-        aula.markHandled(reminder)
     }
 
     /** Gemmer alle ting med dato, som ikke allerede ligger i kalenderen. */
     fun addAllToCalendar() {
+        val calendar = writableCalendar() ?: return
         val candidates = snapshot.reminders.filter { AulaToCalendar.fits(it) }
-        val toAdd = AulaToCalendar.toAdd(candidates, appEvents)
-        toAdd.forEach { r ->
-            vm.saveAppEvent(AulaToCalendar.toEvent(r, snapshot.items.firstOrNull { it.id == r.sourceId }?.title))
+        val toAdd = AulaToCalendar.toAdd(candidates, known)
+        scope.launch {
+            val saved = toAdd.count { insert(calendar, it) }
+            candidates.forEach { aula.markHandled(it) }
+            val skipped = candidates.size - toAdd.size
+            context.toast(
+                when {
+                    candidates.isEmpty() -> "Ingen ting med dato at gemme"
+                    toAdd.isEmpty() -> "Alt ligger allerede i kalenderen"
+                    saved < toAdd.size -> "$saved af ${toAdd.size} gemt. Prøv igen for resten."
+                    skipped > 0 -> "$saved gemt i ${calendar.name}, $skipped lå der allerede"
+                    else -> "$saved gemt i ${calendar.name}"
+                },
+            )
+            reload += 1
+            vm.syncCalendar(force = true)
         }
-        candidates.forEach { aula.markHandled(it) }
-        val skipped = candidates.size - toAdd.size
-        context.toast(
-            when {
-                candidates.isEmpty() -> "Ingen ting med dato at gemme"
-                toAdd.isEmpty() -> "Alt ligger allerede i kalenderen"
-                skipped > 0 -> "${toAdd.size} gemt i kalenderen, $skipped lå der allerede"
-                else -> "${toAdd.size} gemt i kalenderen"
-            },
-        )
+    }
+
+    /** Flytter ting fra appens gamle egen kalender over i Google-kalenderen. */
+    fun moveAppEvents() {
+        val calendar = writableCalendar() ?: return
+        val events = appEvents.toList()
+        scope.launch {
+            val from = events.mapNotNull { runCatching { LocalDate.parse(it.date) }.getOrNull() }
+            val inCalendar = if (from.isEmpty()) emptyList() else {
+                repo.events(from.min(), from.max(), calendar.id).map { AulaToCalendar.fromCalendarEvent(it) }
+            }
+            var moved = 0
+            for (event in events) {
+                val reminder = AulaToCalendar.fromAppEvent(event)
+                val ok = AulaToCalendar.isDuplicate(reminder, inCalendar) || insert(calendar, reminder)
+                if (ok) {
+                    vm.deleteAppEvent(event)
+                    moved += 1
+                }
+            }
+            context.toast("$moved flyttet til ${calendar.name}")
+            reload += 1
+            vm.syncCalendar(force = true)
+        }
     }
 
     val open = snapshot.reminders.filter { it.id !in snapshot.handled }
@@ -222,7 +301,7 @@ fun AulaScreen(vm: AppViewModel, nav: NavController) {
                             aula.claudeError?.let { Text(it, fontSize = 14.sp, color = Warn) }
                             val dated = snapshot.reminders.filter { AulaToCalendar.fits(it) }
                             if (dated.isNotEmpty()) {
-                                val missing = AulaToCalendar.toAdd(dated, appEvents).size
+                                val missing = AulaToCalendar.toAdd(dated, known).size
                                 OutlinedButton(
                                     onClick = { addAllToCalendar() },
                                     enabled = missing > 0,
@@ -233,6 +312,35 @@ fun AulaScreen(vm: AppViewModel, nav: NavController) {
                                         fontWeight = FontWeight.Bold,
                                     )
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+            item {
+                WhiteCard {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Huskeliste-kalender", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            when {
+                                reminderKey.isBlank() ->
+                                    "Vælg den Google-kalender, ting fra Aula skal gemmes i. Der lægges kun ting i den fra Aula. " +
+                                        "Hele familien kan se den i appen."
+                                reminderCalendar == null && granted ->
+                                    "$reminderName findes ikke med skriveadgang på denne telefon."
+                                else -> reminderName
+                            },
+                            fontSize = 14.sp,
+                            lineHeight = 19.sp,
+                        )
+                        OutlinedButton(onClick = {
+                            if (!granted) permissionLauncher.launch(calendarPermissionsForAula) else choosing = "reminder"
+                        }) {
+                            Text(if (reminderKey.isBlank()) "Vælg kalender" else "Vælg en anden kalender")
+                        }
+                        if (appEvents.isNotEmpty() && reminderCalendar != null) {
+                            TextButton(onClick = { moveAppEvents() }, contentPadding = PaddingValues(0.dp)) {
+                                Text("Flyt ${appEvents.size} ting fra appens egen kalender hertil", fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -287,36 +395,37 @@ fun AulaScreen(vm: AppViewModel, nav: NavController) {
                 }
             }
 
-            // ---- Aula-kalender ----
-            item { SectionLabel("Aula-kalender") }
+            // ---- Børnenes skemaer (Aula-kalendere) ----
+            item { SectionLabel("Børnenes skemaer fra Aula") }
             item {
                 WhiteCard {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (snapshot.calendarKey.isBlank()) {
+                        if (snapshot.calendars.isEmpty()) {
                             Text(
                                 "I Aula: gå til Kalender → Synkronisering, giv samtykke og kopiér linket. " +
                                     "I Google Kalender på computeren: Andre kalendere → + → Fra webadresse, og indsæt linket. " +
-                                    "Slå derefter kalenderen til under synkronisering i Google Kalender-appen på telefonen.",
+                                    "Slå derefter kalenderen til under synkronisering i Google Kalender-appen på telefonen. " +
+                                    "Der kan vælges op til ${AulaToCalendar.MAX_SCHEDULES}, fx én pr. barn.",
                                 fontSize = 14.sp,
                                 lineHeight = 19.sp,
                             )
-                        } else {
+                        }
+                        snapshot.calendars.forEach { cal ->
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
-                                    Text(snapshot.calendarName, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                                    Text(
-                                        if (snapshot.calendarOn) "Vises i kalenderen" else "Skjult i kalenderen",
-                                        fontSize = 13.sp,
-                                        color = Muted,
-                                    )
+                                    Text(cal.name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(if (cal.on) "Vises i kalenderen" else "Skjult i kalenderen", fontSize = 13.sp, color = Muted)
                                 }
-                                Switch(checked = snapshot.calendarOn, onCheckedChange = { aula.setCalendarOn(it) })
+                                TextButton(onClick = { aula.removeCalendar(cal.key) }) { Text("Fjern") }
+                                Switch(checked = cal.on, onCheckedChange = { aula.setCalendarOn(cal.key, it) })
                             }
                         }
-                        OutlinedButton(onClick = {
-                            if (!granted) permissionLauncher.launch(calendarPermissionsForAula) else choosing = true
-                        }) {
-                            Text(if (snapshot.calendarKey.isBlank()) "Vælg Aula-kalender" else "Vælg en anden kalender")
+                        if (snapshot.calendars.size < AulaToCalendar.MAX_SCHEDULES) {
+                            OutlinedButton(onClick = {
+                                if (!granted) permissionLauncher.launch(calendarPermissionsForAula) else choosing = "schedule"
+                            }) {
+                                Text(if (snapshot.calendars.isEmpty()) "Vælg skemakalender" else "Tilføj en skemakalender mere")
+                            }
                         }
                     }
                 }
@@ -339,17 +448,30 @@ fun AulaScreen(vm: AppViewModel, nav: NavController) {
         }
     }
 
-    if (choosing) {
-        CalendarChooser(
-            calendars = calendars,
-            currentKey = snapshot.calendarKey,
-            title = "Aula-kalender",
-            intro = "Vælg den kalender, du har abonneret på fra Aula i Google Kalender. Den vises kun på denne telefon.",
+    when (choosing) {
+        "schedule" -> CalendarChooser(
+            calendars = calendars.filter { c -> snapshot.calendars.none { it.key == c.key } },
+            currentKey = "",
+            title = "Skemakalender fra Aula",
+            intro = "Vælg en kalender, du har abonneret på fra Aula i Google Kalender. Den vises for sig på hver dag og kun på denne telefon.",
             onPick = { calendar ->
-                aula.setCalendar(calendar.key, calendar.name)
-                choosing = false
+                aula.addCalendar(calendar.key, calendar.name)
+                choosing = null
             },
-            onDismiss = { choosing = false },
+            onDismiss = { choosing = null },
+        )
+        "reminder" -> CalendarChooser(
+            calendars = calendars.filter { it.canWrite && it.key != settings?.calendarKey },
+            currentKey = reminderKey,
+            title = "Huskeliste-kalender",
+            intro = "Vælg den Google-kalender, du har oprettet til ting fra Aula. Den bruges af hele familien.",
+            onPick = { calendar ->
+                vm.setAulaReminderCalendar(calendar.key, calendar.name)
+                choosing = null
+                reload += 1
+                vm.syncCalendar(force = true)
+            },
+            onDismiss = { choosing = null },
         )
     }
 }

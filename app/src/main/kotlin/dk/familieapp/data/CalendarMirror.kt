@@ -24,44 +24,57 @@ object CalendarMirror {
     private const val FUTURE_DAYS = 90L
     private const val WORK_NAME = "familiekalender-kopi"
 
-    /** Returnerer true, hvis denne telefon har familiekalenderen og har opdateret kopien. */
-    suspend fun sync(context: Context, store: FamilyStore, key: String): Boolean {
-        if (key.isBlank()) return false
+    private fun copies(events: List<CalendarEvent>) = events
+        .map {
+            MirroredEvent(
+                id = "${it.eventId}_${it.begin}",
+                eventId = it.eventId,
+                title = it.title,
+                begin = it.begin,
+                end = it.end,
+                allDay = it.allDay,
+                location = it.location,
+                color = it.color,
+                description = it.description,
+                recurring = it.recurring,
+            )
+        }
+        .distinctBy { it.id }
+
+    /**
+     * Opdaterer kopierne af familiekalenderen og Aula-huskelistens kalender, hvis telefonen har
+     * dem. Hver kopi opdateres kun af en telefon, der selv har kalenderen.
+     * Returnerer true, hvis mindst én blev opdateret.
+     */
+    suspend fun sync(context: Context, store: FamilyStore, key: String, aulaKey: String = ""): Boolean {
         val repo = DeviceCalendarRepo(context)
-        if (!repo.hasReadPermission()) return false
-        val calendar = repo.findCalendar(key, repo.calendars()) ?: return false
+        if (!repo.hasReadPermission() || (key.isBlank() && aulaKey.isBlank())) return false
+        val calendars = repo.calendars()
         val today = LocalDate.now()
-        if (calendar.canWrite && repo.hasWritePermission()) applyRequests(store, repo, calendar.id)
-        val events = repo.events(today.minusDays(PAST_DAYS), today.plusDays(FUTURE_DAYS), calendar.id)
-        val copies = events
-            .map {
-                MirroredEvent(
-                    id = "${it.eventId}_${it.begin}",
-                    eventId = it.eventId,
-                    title = it.title,
-                    begin = it.begin,
-                    end = it.end,
-                    allDay = it.allDay,
-                    location = it.location,
-                    color = it.color,
-                    description = it.description,
-                    recurring = it.recurring,
-                )
-            }
-            .distinctBy { it.id }
-        store.replaceAll(Cols.calendarEvents, copies)
-        store.save(
-            Cols.calendarSync,
-            listOf(
-                CalendarSyncInfo(
-                    id = "main",
-                    calendarKey = key,
-                    calendarName = calendar.name,
-                    syncedAt = System.currentTimeMillis(),
-                )
-            ),
-        )
-        return true
+        var updated = false
+        val calendar = key.takeIf { it.isNotBlank() }?.let { repo.findCalendar(it, calendars) }
+        if (calendar != null) {
+            if (calendar.canWrite && repo.hasWritePermission()) applyRequests(store, repo, calendar.id)
+            store.replaceAll(Cols.calendarEvents, copies(repo.events(today.minusDays(PAST_DAYS), today.plusDays(FUTURE_DAYS), calendar.id)))
+            store.save(
+                Cols.calendarSync,
+                listOf(
+                    CalendarSyncInfo(
+                        id = "main",
+                        calendarKey = key,
+                        calendarName = calendar.name,
+                        syncedAt = System.currentTimeMillis(),
+                    )
+                ),
+            )
+            updated = true
+        }
+        val aula = aulaKey.takeIf { it.isNotBlank() }?.let { repo.findCalendar(it, calendars) }
+        if (aula != null && aula.key != calendar?.key) {
+            store.replaceAll(Cols.aulaReminderEvents, copies(repo.events(today.minusDays(PAST_DAYS), today.plusDays(FUTURE_DAYS), aula.id)))
+            updated = true
+        }
+        return updated
     }
 
     /** Opdaterer kopien og udfører børnenes ændringer i baggrunden hvert kvarter. */
@@ -176,9 +189,8 @@ class CalendarSyncWorker(context: Context, params: WorkerParameters) : Coroutine
         if (!session.firebaseEnabled || household == null) return Result.success()
         return runCatching {
             val store = FirestoreStore(household)
-            val key = store.observe(Cols.settings).first()
-                .firstOrNull { it.id == "main" }?.calendarKey.orEmpty()
-            CalendarMirror.sync(app, store, key)
+            val settings = store.observe(Cols.settings).first().firstOrNull { it.id == "main" }
+            CalendarMirror.sync(app, store, settings?.calendarKey.orEmpty(), settings?.aulaReminderKey.orEmpty())
             Result.success()
         }.getOrElse { Result.retry() }
     }

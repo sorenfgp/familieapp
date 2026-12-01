@@ -93,11 +93,24 @@ data class AulaSnapshot(
     /** Påmindelser, der er lagt i kalenderen eller skjult. */
     val handled: List<String> = emptyList(),
     val apiVersion: Int = Aula.FIRST_API_VERSION,
-    /** Aula-kalenderen på denne telefon (Google-kalender abonneret fra Aula). */
+    /** Ældre udgave med én Aula-kalender. Flyttes til [calendars] ved indlæsning. */
     val calendarKey: String = "",
     val calendarName: String = "",
     val calendarOn: Boolean = true,
-)
+    /** Børnenes skemaer: op til to Google-kalendere abonneret fra Aula, på denne telefon. */
+    val calendars: List<AulaCalendarChoice> = emptyList(),
+) {
+    /** Med den gamle enkelte kalender flyttet over i [calendars]. */
+    fun migrated(): AulaSnapshot =
+        if (calendars.isEmpty() && calendarKey.isNotBlank()) {
+            copy(calendars = listOf(AulaCalendarChoice(calendarKey, calendarName, calendarOn)), calendarKey = "", calendarName = "")
+        } else {
+            this
+        }
+}
+
+@Serializable
+data class AulaCalendarChoice(val key: String, val name: String, val on: Boolean = true)
 
 class AulaException(message: String, val needsLogin: Boolean = false) : Exception(message)
 
@@ -571,6 +584,64 @@ object Aula {
 
 /** Fra Aula-huskeliste til familieappens kalender, uden dobbelte. */
 object AulaToCalendar {
+    const val MAX_SCHEDULES = 2
+    private const val REF = "Aula-ref:"
+
+    /** Ugeplanerne blandt det hentede, som de gemmes i appens data. */
+    fun weekplans(items: List<AulaItem>, now: Long): List<Weekplan> = items.filter { it.kind == "ugeplan" }.mapNotNull { item ->
+        val week = runCatching { LocalDateTime.parse(item.time).toLocalDate() }.getOrNull()
+            ?.with(java.time.DayOfWeek.MONDAY) ?: return@mapNotNull null
+        Weekplan(
+            id = item.id,
+            week = week.toString(),
+            child = item.children.joinToString(", "),
+            title = item.title,
+            from = item.from,
+            text = item.text,
+            fetchedAt = now,
+        )
+    }
+
+    /** Ugeplaner for ugen med [day], sorteret efter barn. */
+    fun weekplansFor(plans: List<Weekplan>, day: LocalDate): List<Weekplan> {
+        val monday = day.with(java.time.DayOfWeek.MONDAY).toString()
+        return plans.filter { it.week == monday }.sortedWith(compareBy({ it.child }, { it.title }))
+    }
+
+    /** Beskrivelsen i Google-kalenderen: detaljer, kilde, en reference og "Hvem:" med barnet. */
+    fun description(reminder: AulaReminder, sourceTitle: String?): String {
+        val text = listOfNotNull(
+            reminder.details.takeIf { it.isNotBlank() },
+            sourceTitle?.let { "Fra Aula: $it" } ?: "Fra Aula",
+            "$REF ${reminder.id}|${reminder.sourceId}",
+        ).joinToString("\n\n")
+        return EventWho.apply(text, reminder.child.takeIf { it.isNotBlank() }?.let { listOf(it) })
+    }
+
+    /** En aftale fra huskeliste-kalenderen i samme form som en gemt ting, så dobbelte kan findes. */
+    fun fromCalendarEvent(event: CalendarEvent): AppEvent {
+        val ref = event.description.lines().firstOrNull { it.trim().startsWith(REF) }
+            ?.substringAfter(REF)?.trim().orEmpty()
+        return AppEvent(
+            id = ref.substringBefore('|').takeIf { it.isNotBlank() }?.let { "aula-$it" } ?: "cal-${event.eventId}",
+            date = event.firstDay.toString(),
+            title = event.title,
+            child = EventWho.parse(event.description)?.firstOrNull().orEmpty(),
+            sourceId = ref.substringAfter('|', ""),
+        )
+    }
+
+    /** Gammel ting fra appens egen kalender som påmindelse, så den kan flyttes til Google-kalenderen. */
+    fun fromAppEvent(event: AppEvent): AulaReminder = AulaReminder(
+        id = event.id.removePrefix("aula-"),
+        date = event.date,
+        time = event.time,
+        title = event.title,
+        details = event.details,
+        child = event.child,
+        sourceId = event.sourceId,
+    )
+
     private fun normalize(text: String) = text.lowercase().replace(Regex("[^a-zæøå0-9]+"), " ").trim()
 
     /** Kun ting med en dato hører hjemme i kalenderen. */

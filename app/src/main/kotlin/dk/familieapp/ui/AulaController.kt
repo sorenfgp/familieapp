@@ -20,7 +20,7 @@ import kotlinx.coroutines.launch
 class AulaController(context: Context, private val scope: CoroutineScope) {
     private val storage = AulaStorage(context.applicationContext)
 
-    var snapshot by mutableStateOf(storage.snapshot())
+    var snapshot by mutableStateOf(storage.snapshot().migrated())
         private set
     var loggedIn by mutableStateOf(storage.tokens() != null)
         private set
@@ -34,6 +34,9 @@ class AulaController(context: Context, private val scope: CoroutineScope) {
         private set
     var claudeError by mutableStateOf<String?>(null)
         private set
+
+    /** Kaldes med alt det hentede, når der er hentet fra Aula (bruges til ugeplanerne). */
+    var onFetched: ((List<dk.familieapp.data.AulaItem>) -> Unit)? = null
 
     /** Login, der er i gang i WebView'et. */
     var pendingLogin: Aula.LoginRequest? = null
@@ -79,6 +82,7 @@ class AulaController(context: Context, private val scope: CoroutineScope) {
             runCatching { Aula.fetchAll(session) }
                 .onSuccess { items ->
                     update { it.copy(items = items, fetchedAt = System.currentTimeMillis(), apiVersion = session.apiVersion) }
+                    onFetched?.invoke(items)
                 }
                 .onFailure { e ->
                     if (e is AulaException && e.needsLogin) saveTokens(null)
@@ -110,6 +114,20 @@ class AulaController(context: Context, private val scope: CoroutineScope) {
     fun markHandled(reminder: AulaReminder) = update { it.copy(handled = (it.handled + reminder.id).takeLast(500)) }
     fun unmarkHandled(reminder: AulaReminder) = update { it.copy(handled = it.handled - reminder.id) }
 
-    fun setCalendar(key: String, name: String) = update { it.copy(calendarKey = key, calendarName = name, calendarOn = true) }
-    fun setCalendarOn(on: Boolean) = update { it.copy(calendarOn = on) }
+    /** Tilføjer en skemakalender (højst to). Er den der allerede, slås den bare til. */
+    fun addCalendar(key: String, name: String) = update { s ->
+        val others = s.calendars.filter { it.key != key }
+        s.copy(calendars = (others + dk.familieapp.data.AulaCalendarChoice(key, name, true)).takeLast(dk.familieapp.data.AulaToCalendar.MAX_SCHEDULES))
+    }
+
+    fun removeCalendar(key: String) = update { s -> s.copy(calendars = s.calendars.filter { it.key != key }) }
+
+    fun setCalendarOn(key: String, on: Boolean) = update { s ->
+        s.copy(calendars = s.calendars.map { if (it.key == key) it.copy(on = on) else it })
+    }
+
+    /** Henter fra Aula, hvis det er mere end [hours] timer siden. */
+    fun fetchIfOld(hours: Long = 6) {
+        if (loggedIn && System.currentTimeMillis() - snapshot.fetchedAt > hours * 3_600_000) fetch()
+    }
 }
