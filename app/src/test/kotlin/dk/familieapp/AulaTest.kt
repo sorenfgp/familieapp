@@ -263,7 +263,11 @@ class AulaTest {
     fun oldSingleAulaCalendarIsMigrated() {
         val old = dk.familieapp.data.AulaSnapshot(calendarKey = "k1", calendarName = "Ida skema", calendarOn = false)
         val migrated = old.migrated()
-        assertEquals(listOf(dk.familieapp.data.AulaCalendarChoice("k1", "Ida skema", false)), migrated.calendars)
+        // Flyttet over og slået til som standard.
+        assertEquals(listOf(dk.familieapp.data.AulaCalendarChoice("k1", "Ida skema", true)), migrated.calendars)
+        // Et fravalg efter opdateringen bliver stående.
+        val off = migrated.copy(calendars = listOf(dk.familieapp.data.AulaCalendarChoice("k1", "Ida skema", false)))
+        assertEquals(false, off.migrated().calendars.single().on)
         assertEquals("", migrated.calendarKey)
         assertEquals(migrated, migrated.migrated())
     }

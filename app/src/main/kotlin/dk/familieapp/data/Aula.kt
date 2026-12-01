@@ -99,14 +99,23 @@ data class AulaSnapshot(
     val calendarOn: Boolean = true,
     /** Børnenes skemaer: op til to Google-kalendere abonneret fra Aula, på denne telefon. */
     val calendars: List<AulaCalendarChoice> = emptyList(),
+    /** Hvornår alle kalendere sidst blev slået til som standard (0 = aldrig). */
+    val defaultsVersion: Int = 0,
 ) {
     /** Med den gamle enkelte kalender flyttet over i [calendars]. */
-    fun migrated(): AulaSnapshot =
-        if (calendars.isEmpty() && calendarKey.isNotBlank()) {
+    fun migrated(): AulaSnapshot {
+        val moved = if (calendars.isEmpty() && calendarKey.isNotBlank()) {
             copy(calendars = listOf(AulaCalendarChoice(calendarKey, calendarName, calendarOn)), calendarKey = "", calendarName = "")
         } else {
             this
         }
+        // Fra 0.40 er alle skemaer slået til, indtil man selv slår et fra.
+        return if (moved.defaultsVersion < 1) {
+            moved.copy(calendars = moved.calendars.map { it.copy(on = true) }, defaultsVersion = 1)
+        } else {
+            moved
+        }
+    }
 }
 
 @Serializable

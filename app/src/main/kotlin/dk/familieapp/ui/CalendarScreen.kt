@@ -1543,9 +1543,12 @@ private fun ToggleRow(title: String, detail: String, checked: Boolean, onChange:
     }
 }
 
-/** Hvad kalenderen viser på denne telefon. */
+/** Hvad kalenderen viser på denne telefon. Alt er slået til, indtil man selv slår noget fra. */
 private class CalendarViewPrefs(context: Context) {
-    private val prefs = context.getSharedPreferences("kalendervisning", Context.MODE_PRIVATE)
+    private val prefs = context.getSharedPreferences("kalendervisning", Context.MODE_PRIVATE).also {
+        // Fra 0.40: alt slås til én gang, så ældre fravalg ikke hænger ved.
+        if (!it.getBoolean("alt_til_v40", false)) it.edit().clear().putBoolean("alt_til_v40", true).apply()
+    }
     fun get(key: String): Boolean = prefs.getBoolean(key, true)
     fun set(key: String, value: Boolean) = prefs.edit().putBoolean(key, value).apply()
 }
