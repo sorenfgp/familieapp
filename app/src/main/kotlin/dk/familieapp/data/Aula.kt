@@ -101,6 +101,8 @@ data class AulaSnapshot(
     val calendars: List<AulaCalendarChoice> = emptyList(),
     /** Hvornår alle kalendere sidst blev slået til som standard (0 = aldrig). */
     val defaultsVersion: Int = 0,
+    /** Hvilken udgave af appens læsning af Aula, det hentede er lavet med. */
+    val parserVersion: Int = 0,
 ) {
     /** Med den gamle enkelte kalender flyttet over i [calendars]. */
     fun migrated(): AulaSnapshot {
@@ -152,6 +154,9 @@ object Aula {
     private const val SCOPE = "aula-sensitive"
     private const val API = "https://www.aula.dk/api/v"
     const val FIRST_API_VERSION = 25
+
+    /** Hæves, når appen læser Aula anderledes, så alt hentes igen. 2: fag i Meebook-ugeplaner. */
+    const val PARSER_VERSION = 2
     const val PORTAL = "https://www.aula.dk/portal/#"
     private const val MIN_UDDANNELSE = "https://api.minuddannelse.net/aula"
     private const val MEEBOOK = "https://app.meebook.com/aulaapi"
@@ -562,6 +567,28 @@ object Aula {
         }
     }
 
+    /**
+     * Én opgave fra Meebook som "Fag: tekst". Faget står i "pill" (fx DANSK), og en evt. titel
+     * kommer efter faget, hvis den ikke bare gentager det.
+     */
+    fun meebookTask(t: JsonObject): String? {
+        val subject = t.str("pill")?.let { subjectName(it) }
+        val title = t.str("title")?.trim()?.takeIf { it.isNotBlank() && !it.equals(subject, ignoreCase = true) }
+        val content = plainText(t.str("content").orEmpty()).takeIf { it.isNotBlank() }
+        val head = listOfNotNull(subject, title).joinToString(" – ")
+        return when {
+            head.isNotBlank() && content != null -> "$head: $content"
+            head.isNotBlank() -> head
+            else -> content
+        }
+    }
+
+    /** "DANSK" → "Dansk", "MADKUNDSKAB" → "Madkundskab". Blandede bogstaver bevares. */
+    fun subjectName(pill: String): String {
+        val trimmed = pill.trim()
+        return if (trimmed == trimmed.uppercase()) trimmed.lowercase().replaceFirstChar { it.titlecase() } else trimmed
+    }
+
     /** Ugeplaner fra Meebook: én pr. barn med opgaver pr. dag. */
     fun parseMeebook(body: String, weekOf: LocalDate): List<AulaItem> {
         val root = runCatching { json.parseToJsonElement(body) }.getOrNull() as? JsonArray ?: return emptyList()
@@ -570,10 +597,7 @@ object Aula {
         return root.mapNotNull { it as? JsonObject }.mapNotNull { student ->
             val child = student.str("name").orEmpty().substringBefore(' ')
             val text = student.objects("weekPlan").mapNotNull { day ->
-                val tasks = day.objects("tasks").mapNotNull { t ->
-                    val content = plainText(t.str("content").orEmpty())
-                    listOfNotNull(t.str("title"), content.takeIf { it.isNotBlank() }).joinToString(": ").takeIf { it.isNotBlank() }
-                }
+                val tasks = day.objects("tasks").mapNotNull { t -> meebookTask(t) }
                 if (tasks.isEmpty()) null else (day.str("date").orEmpty() + "\n" + tasks.joinToString("\n") { "• $it" })
             }.joinToString("\n\n")
             if (text.isBlank()) return@mapNotNull null

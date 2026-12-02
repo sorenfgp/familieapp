@@ -105,11 +105,20 @@ class AulaTest {
     @Test
     fun readsMeebookWeekplan() {
         val body = """[{"name":"Emil Hansen","unilogin":"emil1","weekPlan":[
-            {"date":"mandag 30. nov.","tasks":[{"title":"Dansk","content":"<p>Læs side 4</p>"}]},
+            {"date":"mandag 30. nov.","tasks":[
+              {"type":"assignment","pill":"DANSK","title":"","content":"<p>Du har lavet s. 10-11 i Stav til i dag.</p>"},
+              {"type":"comment","pill":"MADKUNDSKAB","title":"Madkundskab","content":"Den står på pebernødder og risengrød"},
+              {"type":"comment","pill":"","title":"Dansk","content":"<p>Læs side 4</p>"}]},
             {"date":"tirsdag 1. dec.","tasks":[]}]}]"""
         val item = Aula.parseMeebook(body, LocalDate.of(2026, 11, 30)).single()
         assertEquals(listOf("Emil"), item.children)
-        assertEquals("mandag 30. nov.\n• Dansk: Læs side 4", item.text)
+        assertEquals(
+            "mandag 30. nov.\n• Dansk: Du har lavet s. 10-11 i Stav til i dag.\n" +
+                "• Madkundskab: Den står på pebernødder og risengrød\n• Dansk: Læs side 4",
+            item.text,
+        )
+        assertEquals("Idræt", Aula.subjectName("IDRÆT"))
+        assertEquals("Natur/teknologi", Aula.subjectName("Natur/teknologi"))
     }
 
     @Test

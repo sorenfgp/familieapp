@@ -81,7 +81,14 @@ class AulaController(context: Context, private val scope: CoroutineScope) {
             val session = Aula.Session(tokens, snapshot.apiVersion) { storage.saveTokens(it) }
             runCatching { Aula.fetchAll(session) }
                 .onSuccess { items ->
-                    update { it.copy(items = items, fetchedAt = System.currentTimeMillis(), apiVersion = session.apiVersion) }
+                    update {
+                        it.copy(
+                            items = items,
+                            fetchedAt = System.currentTimeMillis(),
+                            apiVersion = session.apiVersion,
+                            parserVersion = Aula.PARSER_VERSION,
+                        )
+                    }
                     onFetched?.invoke(items)
                 }
                 .onFailure { e ->
@@ -135,6 +142,7 @@ class AulaController(context: Context, private val scope: CoroutineScope) {
 
     /** Henter fra Aula, hvis det er mere end [hours] timer siden. */
     fun fetchIfOld(hours: Long = 6) {
-        if (loggedIn && System.currentTimeMillis() - snapshot.fetchedAt > hours * 3_600_000) fetch()
+        val old = System.currentTimeMillis() - snapshot.fetchedAt > hours * 3_600_000
+        if (loggedIn && (old || snapshot.parserVersion < Aula.PARSER_VERSION)) fetch()
     }
 }

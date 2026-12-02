@@ -620,7 +620,7 @@ fun CalendarScreen(vm: AppViewModel, nav: androidx.navigation.NavController) {
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (plan.from.isNotBlank()) Text(plan.from, fontSize = 13.sp, color = Muted)
-                    Text(plan.text, fontSize = 14.sp, lineHeight = 20.sp)
+                    Text(weekplanText(plan.text), fontSize = 14.sp, lineHeight = 20.sp)
                 }
             },
             confirmButton = { TextButton(onClick = { openWeekplan = null }) { Text("Luk") } },
@@ -1561,4 +1561,23 @@ private class CalendarViewPrefs(context: Context) {
     }
     fun get(key: String): Boolean = prefs.getBoolean(key, true)
     fun set(key: String, value: Boolean) = prefs.edit().putBoolean(key, value).apply()
+}
+
+/** Ugeplanens tekst med faget fedt i hvert punkt ("• Dansk: …") og dagene som overskrifter. */
+private fun weekplanText(text: String) = androidx.compose.ui.text.buildAnnotatedString {
+    text.lines().forEachIndexed { i, line ->
+        if (i > 0) append("\n")
+        val bullet = line.startsWith("• ")
+        val colon = line.indexOf(": ")
+        when {
+            bullet && colon in 3..40 -> {
+                append("• ")
+                withStyle(androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.Bold)) { append(line.substring(2, colon)) }
+                append(line.substring(colon))
+            }
+            !bullet && line.isNotBlank() && line.length < 40 && text.contains("\n• ") ->
+                withStyle(androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.SemiBold, color = Muted)) { append(line) }
+            else -> append(line)
+        }
+    }
 }
